@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import { useUIStore } from '@/stores/ui'
 
 const ui = useUIStore()
