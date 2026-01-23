@@ -86,7 +86,6 @@ async function refreshPlugins() {
 function openPlugin(id: string) {
   const plugin = pluginStore.getPlugin(id)
   if (plugin) {
-    ui.setActiveActivity(id)
     ui.openTab({
       id: `plugin:${plugin.id}`,
       title: plugin.config.name,

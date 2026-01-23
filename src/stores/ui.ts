@@ -153,14 +153,6 @@ export const useUIStore = defineStore('ui', () => {
 
   const setActiveTab = (id: string) => {
     activeTabId.value = id
-    
-    // 同步活动栏高亮
-    const tab = tabs.value.find(t => t.id === id)
-    if (tab?.type === 'plugin' && tab.pluginId) {
-      activeActivity.value = tab.pluginId
-    } else if (tab?.type === 'settings') {
-      activeActivity.value = 'extensions'
-    }
   }
 
   return {
