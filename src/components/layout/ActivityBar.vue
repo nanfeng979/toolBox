@@ -1,8 +1,26 @@
 <script setup lang="ts">
 import Icon from '@/components/common/Icon.vue'
 import { useUIStore } from '@/stores/ui'
+import { usePluginStore } from '@/stores/plugin'
 
 const ui = useUIStore()
+const pluginStore = usePluginStore()
+
+function handleActivityClick(id: string) {
+  ui.setActiveActivity(id)
+  
+  // 如果点击的是插件图标，同步打开/切换到标签页
+  const plugin = pluginStore.getPlugin(id)
+  if (plugin) {
+    ui.openTab({
+      id: `plugin:${plugin.id}`,
+      title: plugin.config.name,
+      icon: plugin.config.icon || 'package',
+      type: 'plugin',
+      pluginId: plugin.id
+    })
+  }
+}
 </script>
 
 <template>
@@ -12,7 +30,7 @@ const ui = useUIStore()
       :key="item.id"
       :class="['activity-item', { active: ui.activeActivity === item.id }]"
       :title="item.title"
-      @click="ui.setActiveActivity(item.id)"
+      @click="handleActivityClick(item.id)"
     >
       <Icon :name="item.icon" :size="24" />
     </div>

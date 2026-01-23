@@ -1,11 +1,23 @@
 <script setup lang="ts">
-import { watch, onMounted } from 'vue'
+import { watch, onMounted, computed } from 'vue'
 import { usePluginStore } from '@/stores/plugin'
 import { useUIStore } from '@/stores/ui'
 import type { PluginConfig } from '@/types/plugin'
+import TabBar from './TabBar.vue'
 
 const pluginStore = usePluginStore()
 const ui = useUIStore()
+
+const activeTab = computed(() => {
+  return ui.tabs.find(t => t.id === ui.activeTabId) || null
+})
+
+const activePlugin = computed(() => {
+  if (activeTab.value?.type === 'plugin' && activeTab.value.pluginId) {
+    return pluginStore.getPlugin(activeTab.value.pluginId)
+  }
+  return null
+})
 
 function isPluginEnabled(id: string) {
   const activity = ui.activityBarItems.find(item => item.id === id)
@@ -43,24 +55,29 @@ onMounted(async () => {
   pluginStore.registerPlugin(config)
 })
 
-// 监听活动栏切换，设置活动插件
+// 监听活动栏切换，处理插件激活
 watch(
   () => ui.activeActivity,
   (activityId) => {
-    // 如果是插件 ID，设置为活动插件
-    if (pluginStore.getPlugin(activityId)) {
-      pluginStore.setActivePlugin(activityId)
-    } else {
-      pluginStore.setActivePlugin(null)
+    const plugin = pluginStore.getPlugin(activityId)
+    if (plugin) {
+      ui.openTab({
+        id: `plugin:${plugin.id}`,
+        title: plugin.config.name,
+        icon: plugin.config.icon,
+        type: 'plugin',
+        pluginId: plugin.id
+      })
     }
   }
 )
 
-// 监听活动插件变化，自动加载插件组件
+// 监听活动标签变化，自动加载对应插件组件
 watch(
-  () => pluginStore.activePluginId,
-  async (pluginId) => {
-    if (pluginId) {
+  () => ui.activeTabId,
+  async (tabId) => {
+    if (tabId?.startsWith('plugin:')) {
+      const pluginId = tabId.replace('plugin:', '')
       await pluginStore.loadPluginComponent(pluginId)
     }
   }
@@ -69,61 +86,62 @@ watch(
 
 <template>
   <div class="editor-area">
-    <!-- 插件设置页 -->
-    <div v-if="ui.activeActivity === 'settings'" class="settings-page">
-      <div v-if="pluginStore.getPlugin(ui.settingsPluginId || '')" class="settings-content">
-        <h1>设置: {{ pluginStore.getPlugin(ui.settingsPluginId!)?.config.name }}</h1>
-        <div class="settings-section">
-          <h3>基本信息</h3>
-          <p>ID: {{ ui.settingsPluginId }}</p>
-          <p>版本: {{ pluginStore.getPlugin(ui.settingsPluginId!)?.config.version }}</p>
-          <p>描述: {{ pluginStore.getPlugin(ui.settingsPluginId!)?.config.description }}</p>
-        </div>
-        <div class="settings-section">
-          <h3>偏好设置</h3>
-          <div class="setting-item">
-            <label>
-              <input 
-                type="checkbox" 
-                :checked="isPluginEnabled(ui.settingsPluginId!)"
-                @change="togglePluginEnabled(ui.settingsPluginId!)"
-              >
-              在活动栏显示图标
-            </label>
+    <TabBar />
+    
+    <div class="editor-container">
+      <!-- 插件设置页 -->
+      <div v-if="activeTab?.type === 'settings'" class="settings-page">
+        <div v-if="pluginStore.getPlugin(activeTab.pluginId || '')" class="settings-content">
+          <h1>设置: {{ pluginStore.getPlugin(activeTab.pluginId!)?.config.name }}</h1>
+          <div class="settings-section">
+            <h3>基本信息</h3>
+            <p>ID: {{ activeTab.pluginId }}</p>
+            <p>版本: {{ pluginStore.getPlugin(activeTab.pluginId!)?.config.version }}</p>
+            <p>描述: {{ pluginStore.getPlugin(activeTab.pluginId!)?.config.description }}</p>
+          </div>
+          <div class="settings-section">
+            <h3>偏好设置</h3>
+            <div class="setting-item">
+              <label>
+                <input 
+                  type="checkbox" 
+                  :checked="activeTab.pluginId ? isPluginEnabled(activeTab.pluginId) : false"
+                  @change="activeTab.pluginId && togglePluginEnabled(activeTab.pluginId)"
+                >
+                在活动栏显示图标
+              </label>
+            </div>
+          </div>
+          <div class="settings-section">
+            <h3>配置明细 (JSON)</h3>
+            <pre class="config-raw">{{ JSON.stringify(pluginStore.getPlugin(activeTab.pluginId!)?.config, null, 2) }}</pre>
           </div>
         </div>
-        <div class="settings-section">
-          <h3>配置明细 (JSON)</h3>
-          <pre class="config-raw">{{ JSON.stringify(pluginStore.getPlugin(ui.settingsPluginId!)?.config, null, 2) }}</pre>
+      </div>
+
+      <!-- 渲染活动插件 -->
+      <div v-else-if="activeTab?.type === 'plugin'" class="editor-content">
+        <component
+          v-if="activePlugin?.component"
+          :is="activePlugin.component"
+        />
+
+        <!-- 插件加载错误提示 -->
+        <div v-else-if="activePlugin?.error" class="error-message">
+          <h2>Plugin Error</h2>
+          <p>{{ activePlugin.error }}</p>
+        </div>
+
+        <!-- 插件加载中 -->
+        <div v-else-if="activePlugin && !activePlugin.loaded" class="loading-message">
+          <p>Loading plugin...</p>
         </div>
       </div>
-      <div v-else class="welcome-message">
-        <p>未选择设置项</p>
-      </div>
-    </div>
 
-    <div v-else class="editor-content">
-      <!-- 渲染活动插件 -->
-      <component
-        v-if="pluginStore.activePlugin?.component"
-        :is="pluginStore.activePlugin.component"
-      />
-
-      <!-- 插件加载错误提示 -->
-      <div v-else-if="pluginStore.activePlugin?.error" class="error-message">
-        <h2>Plugin Error</h2>
-        <p>{{ pluginStore.activePlugin.error }}</p>
-      </div>
-
-      <!-- 插件加载中 -->
-      <div v-else-if="pluginStore.activePlugin && !pluginStore.activePlugin.loaded" class="loading-message">
-        <p>Loading plugin...</p>
-      </div>
-
-      <!-- 欢迎消息 -->
+      <!-- 欢迎消息 (如果没有活动标签) -->
       <div v-else class="welcome-message">
         <h2>欢迎使用 ToolBox</h2>
-        <p>从活动栏选择一个项目开始</p>
+        <p>从活动栏、侧边栏或搜索打开一个项目开始</p>
       </div>
     </div>
   </div>
@@ -136,6 +154,14 @@ watch(
   display: flex;
   flex-direction: column;
   overflow: hidden;
+}
+
+.editor-container {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  position: relative;
 }
 
 .editor-content {

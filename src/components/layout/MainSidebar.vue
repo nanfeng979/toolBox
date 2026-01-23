@@ -6,6 +6,17 @@ import { usePluginStore } from '@/stores/plugin'
 const ui = useUIStore()
 const pluginStore = usePluginStore()
 
+const searchQuery = ref('')
+
+const filteredPlugins = computed(() => {
+  const query = searchQuery.value.toLowerCase()
+  return pluginStore.allPlugins.filter(p => 
+    p.config.name.toLowerCase().includes(query) || 
+    p.config.description?.toLowerCase().includes(query) ||
+    p.id.toLowerCase().includes(query)
+  )
+})
+
 const contextMenu = ref<{ x: number, y: number, visible: boolean, pluginId: string | null }>({
   x: 0,
   y: 0,
@@ -73,8 +84,30 @@ async function refreshPlugins() {
 }
 
 function openPlugin(id: string) {
-  // 设置为活动项，编辑器区域将自动切换到该插件
-  ui.setActiveActivity(id)
+  const plugin = pluginStore.getPlugin(id)
+  if (plugin) {
+    ui.setActiveActivity(id)
+    ui.openTab({
+      id: `plugin:${plugin.id}`,
+      title: plugin.config.name,
+      icon: plugin.config.icon || 'package',
+      type: 'plugin',
+      pluginId: plugin.id
+    })
+  }
+}
+
+function openSettings(id: string) {
+  const plugin = pluginStore.getPlugin(id)
+  if (plugin) {
+    ui.openTab({
+      id: `settings:${plugin.id}`,
+      title: `设置: ${plugin.config.name}`,
+      icon: 'settings-gear',
+      type: 'settings',
+      pluginId: plugin.id
+    })
+  }
 }
 
 async function installExternalPlugin() {
@@ -110,6 +143,10 @@ async function uninstallPlugin(id: string) {
         if (ui.removeActivityBarItem) {
           ui.removeActivityBarItem(id)
         }
+        // 3. 关闭相关标签页
+        ui.closeTab(`plugin:${id}`)
+        ui.closeTab(`settings:${id}`)
+        
         alert('插件已成功删除')
       } else {
         alert('文件删除失败，请检查路径权限')
@@ -129,6 +166,14 @@ async function uninstallPlugin(id: string) {
     <div class="sidebar-content">
       <!-- 侧边栏内容区域 -->
       <div v-if="ui.activeActivity === 'extensions'" class="extensions-view">
+        <div class="search-section">
+          <input
+            v-model="searchQuery"
+            type="text"
+            placeholder="搜索扩展..."
+            class="search-input"
+          />
+        </div>
         <div class="install-section">
           <button class="install-btn" @click="installExternalPlugin">
             从外部安装插件
@@ -136,9 +181,9 @@ async function uninstallPlugin(id: string) {
         </div>
         <div class="plugin-list">
           <div
-            v-for="plugin in pluginStore.allPlugins"
+            v-for="plugin in filteredPlugins"
             :key="plugin.id"
-            class="plugin-item"
+            :class="['plugin-item', { active: ui.activeTabId === `plugin:${plugin.id}` || ui.activeTabId === `settings:${plugin.id}` }]"
             @click="openPlugin(plugin.id)"
             @contextmenu="showContextMenu($event, plugin.id)"
           >
@@ -160,7 +205,7 @@ async function uninstallPlugin(id: string) {
       class="context-menu"
       :style="{ top: contextMenu.y + 'px', left: contextMenu.x + 'px' }"
     >
-      <div class="menu-item" @click="ui.setSettingsPlugin(contextMenu.pluginId)">设置扩展</div>
+      <div class="menu-item" @click="contextMenu.pluginId && openSettings(contextMenu.pluginId)">设置扩展</div>
       <div class="menu-item delete" @click="contextMenu.pluginId && uninstallPlugin(contextMenu.pluginId)">彻底删除</div>
     </div>
   </div>
@@ -196,6 +241,24 @@ async function uninstallPlugin(id: string) {
   padding: 10px;
 }
 
+.search-section {
+  margin-bottom: 12px;
+}
+
+.search-input {
+  width: 100%;
+  padding: 4px 8px;
+  background-color: var(--vscode-input-background);
+  color: var(--vscode-input-foreground);
+  border: 1px solid var(--vscode-input-border);
+  outline: none;
+  font-size: 13px;
+}
+
+.search-input:focus {
+  border-color: var(--vscode-focusBorder);
+}
+
 .install-section {
   margin-bottom: 20px;
 }
@@ -222,6 +285,19 @@ async function uninstallPlugin(id: string) {
 
 .plugin-item:hover {
   background-color: var(--vscode-list-hoverBackground);
+}
+
+.plugin-item.active {
+  background-color: var(--vscode-list-activeSelectionBackground);
+  color: var(--vscode-menu-selectionForeground);
+}
+
+.plugin-item.active .plugin-desc {
+  color: #dddddd;
+}
+
+.plugin-item.active .plugin-version {
+  color: #cccccc;
 }
 
 .plugin-main-info {

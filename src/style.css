@@ -49,6 +49,17 @@
   --vscode-button-hoverBackground: #1177bb;
   --vscode-button-foreground: #ffffff;
 
+  /* 标签页 */
+  --vscode-editorGroupHeader-tabsBackground: #252526;
+  --vscode-tab-activeBackground: #1e1e1e;
+  --vscode-tab-inactiveBackground: #2d2d2d;
+  --vscode-tab-activeForeground: #ffffff;
+  --vscode-tab-inactiveForeground: #808080;
+  --vscode-tab-border: #252526;
+  --vscode-tab-activeBorderTop: #007acc;
+  --vscode-tab-hoverBackground: #2d2d2d;
+  --vscode-tab-hoverForeground: #cccccc;
+
   /* 错误 */
   --vscode-errorForeground: #f14c4c;
 }

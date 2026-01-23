@@ -27,6 +27,14 @@ export interface MenuItem {
   children?: MenuItem[]
 }
 
+export interface EditorTab {
+  id: string
+  title: string
+  icon?: string
+  type: 'plugin' | 'settings' | 'welcome'
+  pluginId?: string
+}
+
 export const useUIStore = defineStore('ui', () => {
   // 活动栏项目
   const activityBarItems = ref<ActivityBarItem[]>([
@@ -36,6 +44,11 @@ export const useUIStore = defineStore('ui', () => {
     { id: 'debug', icon: 'debug-alt', title: '运行和调试' },
     { id: 'extensions', icon: 'extensions', title: '扩展' },
   ])
+
+  // 标签页列表
+  const tabs = ref<EditorTab[]>([])
+  // 当前活动标签页 ID
+  const activeTabId = ref<string | null>(null)
 
   // 设置活动的设置页面插件ID (用于查看插件详情/配置)
   const settingsPluginId = ref<string | null>(null)
@@ -108,6 +121,48 @@ export const useUIStore = defineStore('ui', () => {
     }
   }
 
+  const openTab = (tab: EditorTab) => {
+    // 检查标签页是否已打开
+    const existingTab = tabs.value.find(t => t.id === tab.id)
+    if (!existingTab) {
+      tabs.value.push(tab)
+    }
+    activeTabId.value = tab.id
+  }
+
+  const closeTab = (id: string) => {
+    const index = tabs.value.findIndex(t => t.id === id)
+    if (index !== -1) {
+      tabs.value.splice(index, 1)
+      
+      // 如果关闭的是当前活动标签，切换到另一个标签（如果存在）
+      if (activeTabId.value === id) {
+        if (tabs.value.length > 0) {
+          activeTabId.value = tabs.value[Math.max(0, index - 1)].id
+        } else {
+          activeTabId.value = null
+          // 如果没有标签了，且当前活动项是插件，则切换回资源管理器
+          const isPluginActivity = activityBarItems.value.some(item => item.id === activeActivity.value && item.id !== 'explorer' && item.id !== 'extensions')
+          if (isPluginActivity) {
+            activeActivity.value = 'explorer'
+          }
+        }
+      }
+    }
+  }
+
+  const setActiveTab = (id: string) => {
+    activeTabId.value = id
+    
+    // 同步活动栏高亮
+    const tab = tabs.value.find(t => t.id === id)
+    if (tab?.type === 'plugin' && tab.pluginId) {
+      activeActivity.value = tab.pluginId
+    } else if (tab?.type === 'settings') {
+      activeActivity.value = 'extensions'
+    }
+  }
+
   return {
     // Actions
     setActiveActivity,
@@ -116,10 +171,15 @@ export const useUIStore = defineStore('ui', () => {
     addActivityBarItem,
     removeActivityBarItem,
     setSettingsPlugin,
+    openTab,
+    closeTab,
+    setActiveTab,
     // State
     activityBarItems,
     activeActivity,
     settingsPluginId,
+    tabs,
+    activeTabId,
     sidebarVisible,
     sidebarWidth,
     panelVisible,
