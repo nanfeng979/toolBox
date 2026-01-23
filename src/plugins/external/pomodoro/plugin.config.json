@@ -1,0 +1,11 @@
+{
+  "id": "pomodoro",
+  "name": "番茄时间",
+  "version": "1.0.0",
+  "author": "ToolBox",
+  "description": "一个简单的番茄工作法闹钟",
+  "main": "main.vue",
+  "icon": "clock",
+  "category": "external",
+  "dependencies": {}
+}

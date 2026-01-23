@@ -35,8 +35,10 @@ export const useUIStore = defineStore('ui', () => {
     { id: 'git', icon: 'source-control', title: '源代码管理' },
     { id: 'debug', icon: 'debug-alt', title: '运行和调试' },
     { id: 'extensions', icon: 'extensions', title: '扩展' },
-    { id: 'hello-world', icon: 'heart', title: 'Hello World' },
   ])
+
+  // 设置活动的设置页面插件ID (用于查看插件详情/配置)
+  const settingsPluginId = ref<string | null>(null)
 
   // 当前活动项
   const activeActivity = ref('explorer')
@@ -82,16 +84,46 @@ export const useUIStore = defineStore('ui', () => {
     panelVisible.value = !panelVisible.value
   }
 
+  const addActivityBarItem = (item: ActivityBarItem) => {
+    if (!activityBarItems.value.find(i => i.id === item.id)) {
+      activityBarItems.value.push(item)
+    }
+  }
+
+  const removeActivityBarItem = (id: string) => {
+    console.log('Removing activity bar item:', id)
+    const index = activityBarItems.value.findIndex(i => i.id === id)
+    if (index !== -1) {
+      activityBarItems.value.splice(index, 1)
+      if (activeActivity.value === id) {
+        activeActivity.value = 'explorer'
+      }
+    }
+  }
+
+  const setSettingsPlugin = (id: string | null) => {
+    settingsPluginId.value = id
+    if (id) {
+      activeActivity.value = 'settings'
+    }
+  }
+
   return {
+    // Actions
+    setActiveActivity,
+    toggleSidebar,
+    togglePanel,
+    addActivityBarItem,
+    removeActivityBarItem,
+    setSettingsPlugin,
+    // State
     activityBarItems,
     activeActivity,
+    settingsPluginId,
     sidebarVisible,
     sidebarWidth,
     panelVisible,
     menuItems,
     statusItems,
-    setActiveActivity,
-    toggleSidebar,
-    togglePanel,
   }
 })

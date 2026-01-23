@@ -1,9 +1,14 @@
-import { contextBridge } from 'electron'
+import { contextBridge, ipcRenderer } from 'electron'
 import { electronAPI } from '@electron-toolkit/preload'
 
 if (process.contextIsolated) {
   try {
-    contextBridge.exposeInMainWorld('electron', electronAPI)
+    contextBridge.exposeInMainWorld('electron', {
+      ...electronAPI,
+      selectPlugin: () => ipcRenderer.invoke('select-plugin'),
+      scanPlugins: () => ipcRenderer.invoke('scan-plugins'),
+      deletePlugin: (id: string, category: string) => ipcRenderer.invoke('delete-plugin', id, category)
+    })
   } catch (error) {
     console.error(error)
   }

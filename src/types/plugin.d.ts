@@ -8,6 +8,8 @@ export interface PluginConfig {
   main: string // 主组件路径，相对于插件目录
   icon?: string
   category?: string
+  enabled?: boolean // 是否激活并显示在活动栏
+  settings?: Record<string, any> // 插件配置属性
   dependencies?: Record<string, string>
 }
 

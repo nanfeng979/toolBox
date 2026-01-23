@@ -7,6 +7,26 @@ import type { PluginConfig } from '@/types/plugin'
 const pluginStore = usePluginStore()
 const ui = useUIStore()
 
+function isPluginEnabled(id: string) {
+  const activity = ui.activityBarItems.find(item => item.id === id)
+  return !!activity
+}
+
+function togglePluginEnabled(id: string) {
+  const plugin = pluginStore.getPlugin(id)
+  if (!plugin) return
+
+  if (isPluginEnabled(id)) {
+    ui.removeActivityBarItem(id)
+  } else {
+    ui.addActivityBarItem({
+      id: plugin.id,
+      icon: plugin.config.icon || 'package',
+      title: plugin.config.name
+    })
+  }
+}
+
 // 初始化：注册示例插件
 onMounted(async () => {
   const config: PluginConfig = {
@@ -49,7 +69,40 @@ watch(
 
 <template>
   <div class="editor-area">
-    <div class="editor-content">
+    <!-- 插件设置页 -->
+    <div v-if="ui.activeActivity === 'settings'" class="settings-page">
+      <div v-if="pluginStore.getPlugin(ui.settingsPluginId || '')" class="settings-content">
+        <h1>设置: {{ pluginStore.getPlugin(ui.settingsPluginId!)?.config.name }}</h1>
+        <div class="settings-section">
+          <h3>基本信息</h3>
+          <p>ID: {{ ui.settingsPluginId }}</p>
+          <p>版本: {{ pluginStore.getPlugin(ui.settingsPluginId!)?.config.version }}</p>
+          <p>描述: {{ pluginStore.getPlugin(ui.settingsPluginId!)?.config.description }}</p>
+        </div>
+        <div class="settings-section">
+          <h3>偏好设置</h3>
+          <div class="setting-item">
+            <label>
+              <input 
+                type="checkbox" 
+                :checked="isPluginEnabled(ui.settingsPluginId!)"
+                @change="togglePluginEnabled(ui.settingsPluginId!)"
+              >
+              在活动栏显示图标
+            </label>
+          </div>
+        </div>
+        <div class="settings-section">
+          <h3>配置明细 (JSON)</h3>
+          <pre class="config-raw">{{ JSON.stringify(pluginStore.getPlugin(ui.settingsPluginId!)?.config, null, 2) }}</pre>
+        </div>
+      </div>
+      <div v-else class="welcome-message">
+        <p>未选择设置项</p>
+      </div>
+    </div>
+
+    <div v-else class="editor-content">
       <!-- 渲染活动插件 -->
       <component
         v-if="pluginStore.activePlugin?.component"
@@ -111,5 +164,36 @@ watch(
   text-align: center;
   margin-top: 100px;
   opacity: 0.7;
+}
+
+.settings-page {
+  padding: 40px;
+  color: var(--vscode-foreground);
+  max-width: 800px;
+  margin: 0 auto;
+  height: 100%;
+  overflow-y: auto;
+}
+
+.settings-section {
+  margin-bottom: 30px;
+  padding-bottom: 20px;
+  border-bottom: 1px solid var(--vscode-sideBar-border);
+}
+
+.setting-item {
+  margin-top: 10px;
+}
+
+.config-raw {
+  background: #1e1e1e;
+  padding: 15px;
+  border-radius: 4px;
+  border: 1px solid var(--vscode-sideBar-border);
+  overflow-x: auto;
+  font-family: monospace;
+  font-size: 12px;
+  color: #d4d4d4;
+  text-align: left;
 }
 </style>

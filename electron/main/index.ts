@@ -1,7 +1,8 @@
-import { app, BrowserWindow, shell } from 'electron'
+import { app, BrowserWindow, shell, ipcMain, dialog } from 'electron'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import path from 'path'
 import { fileURLToPath } from 'url'
+import fs from 'fs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
@@ -30,6 +31,8 @@ function createWindow(): void {
     return { action: 'deny' }
   })
 
+  // 这里的 ipcMain 处理逻辑可以放在 createWindow 外部或内部均可，由于 mainWindow 需要作为参数，暂时留在 app.whenReady 后
+
   // 开发环境加载 Vite dev server，生产环境加载打包文件
   if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
     mainWindow.loadURL(process.env['ELECTRON_RENDERER_URL'])
@@ -47,6 +50,88 @@ app.whenReady().then(() => {
   })
 
   createWindow()
+
+  // 处理插件选择
+  ipcMain.handle('select-plugin', async () => {
+    const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow!, {
+      properties: ['openDirectory'],
+      title: '选择插件目录'
+    })
+
+    if (canceled || filePaths.length === 0) {
+      return null
+    }
+
+    const pluginPath = filePaths[0]
+    const configPath = path.join(pluginPath, 'plugin.config.json')
+
+    if (!fs.existsSync(configPath)) {
+      throw new Error('该目录不包含有效的 plugin.config.json')
+    }
+
+    const config = JSON.parse(fs.readFileSync(configPath, 'utf-8'))
+    const mainFile = path.join(pluginPath, config.main)
+
+    if (!fs.existsSync(mainFile)) {
+      throw new Error(`主入口文件 ${config.main} 不存在`)
+    }
+
+    // 读取 main.vue 内容
+    const mainContent = fs.readFileSync(mainFile, 'utf-8')
+
+    // 如果不在 src/plugins/external 目录下，执行拷贝模拟安装
+    const targetDir = path.join(app.getAppPath(), 'src/plugins/external', config.id)
+    if (!pluginPath.includes(path.join('src', 'plugins', 'external')) && !fs.existsSync(targetDir)) {
+      if (!fs.existsSync(path.dirname(targetDir))) {
+        fs.mkdirSync(path.dirname(targetDir), { recursive: true })
+      }
+      // 简单地拷贝目录内容
+      fs.cpSync(pluginPath, targetDir, { recursive: true })
+    }
+
+    return {
+      config,
+      mainContent
+    }
+  })
+
+  // 扫描插件目录
+  ipcMain.handle('scan-plugins', async () => {
+    const pluginsRoot = path.join(app.getAppPath(), 'src/plugins')
+    if (!fs.existsSync(pluginsRoot)) return []
+
+    const pluginConfigs: any[] = []
+    const categories = ['examples', 'external']
+
+    for (const cat of categories) {
+      const catPath = path.join(pluginsRoot, cat)
+      if (fs.existsSync(catPath)) {
+        const folders = fs.readdirSync(catPath)
+        for (const folder of folders) {
+          const configPath = path.join(catPath, folder, 'plugin.config.json')
+          if (fs.existsSync(configPath)) {
+            try {
+              const config = JSON.parse(fs.readFileSync(configPath, 'utf-8'))
+              pluginConfigs.push(config)
+            } catch (e) {
+              console.error(`Failed to parse config for ${folder}`, e)
+            }
+          }
+        }
+      }
+    }
+    return pluginConfigs
+  })
+
+  // 删除插件文件夹
+  ipcMain.handle('delete-plugin', async (_, pluginId: string, category: string) => {
+    const pluginPath = path.join(app.getAppPath(), 'src/plugins', category, pluginId)
+    if (fs.existsSync(pluginPath)) {
+      fs.rmSync(pluginPath, { recursive: true, force: true })
+      return true
+    }
+    return false
+  })
 
   app.on('activate', function () {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()
