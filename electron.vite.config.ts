@@ -30,7 +30,16 @@ export default defineConfig({
         '@': resolve(__dirname, 'src')
       }
     },
-    plugins: [vue()],
+    plugins: [
+      vue({
+        template: {
+          compilerOptions: {
+            // 将 webview 视为自定义元素，避免 Vue 尝试解析为组件
+            isCustomElement: (tag) => tag === 'webview'
+          }
+        }
+      })
+    ],
     build: {
       rollupOptions: {
         input: {

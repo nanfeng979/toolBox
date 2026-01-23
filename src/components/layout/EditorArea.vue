@@ -124,6 +124,7 @@ watch(
         <component
           v-if="activePlugin?.component"
           :is="activePlugin.component"
+          :config="activePlugin.config"
         />
 
         <!-- 插件加载错误提示 -->

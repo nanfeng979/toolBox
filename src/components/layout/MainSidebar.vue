@@ -66,7 +66,11 @@ async function refreshPlugins() {
     // @ts-ignore
     const configs = await window.electron.scanPlugins()
     for (const config of configs) {
-      if (!pluginStore.getPlugin(config.id)) {
+      const existing = pluginStore.getPlugin(config.id)
+      if (existing) {
+        // 更新现有插件配置
+        existing.config = config
+      } else {
         pluginStore.registerPlugin(config)
         // 安装时不再自动添加到活动栏，除非 enabled 为 true
         if (config.enabled) {

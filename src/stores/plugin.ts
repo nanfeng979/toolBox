@@ -55,7 +55,8 @@ export const usePluginStore = defineStore('plugin', () => {
       // 注意：由于 Vite 的限制，import.meta.glob 只能识别源码树内的文件
       // 对于真实的生产环境外部安装，通常需要将插件解压或链接到特定目录，或者使用动态加载 SystemJS/ESM
       // 这里我们在 external 类别下依然尝试匹配
-      const componentPath = `/src/plugins/${plugin.config.category}/${plugin.config.id}/${plugin.config.main}`
+      const mainFile = plugin.config.main || (plugin.config as any).entry
+      const componentPath = `/src/plugins/${plugin.config.category}/${plugin.config.id}/${mainFile}`
 
       if (componentPath in pluginModules) {
         const module = await pluginModules[componentPath]()
@@ -64,7 +65,7 @@ export const usePluginStore = defineStore('plugin', () => {
       } else {
         // 尝试使用其他可能的路径格式
         for (const path in pluginModules) {
-          if (path.includes(plugin.config.id) && path.endsWith(plugin.config.main)) {
+          if (path.includes(plugin.config.id) && path.endsWith(mainFile)) {
             const module = await pluginModules[path]()
             plugin.component = markRaw(module.default)
             plugin.loaded = true

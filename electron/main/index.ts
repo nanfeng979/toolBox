@@ -1,4 +1,4 @@
-import { app, BrowserWindow, shell, ipcMain, dialog } from 'electron'
+import { app, BrowserWindow, shell, ipcMain, dialog, Menu, MenuItem } from 'electron'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import path from 'path'
 import { fileURLToPath } from 'url'
@@ -18,7 +18,8 @@ function createWindow(): void {
       preload: path.join(__dirname, '../preload/index.mjs'),
       sandbox: false,
       nodeIntegration: false,
-      contextIsolation: true
+      contextIsolation: true,
+      webviewTag: true // 允许使用 <webview> 标签
     }
   })
 
@@ -131,6 +132,24 @@ app.whenReady().then(() => {
       return true
     }
     return false
+  })
+
+  // 显示 Webview 上下文菜单
+  ipcMain.on('show-webview-context-menu', (event, params) => {
+    const menu = Menu.buildFromTemplate([
+      { label: '后退', enabled: params.canGoBack, click: () => event.sender.send('webview-go-back') },
+      { label: '前进', enabled: params.canGoForward, click: () => event.sender.send('webview-go-forward') },
+      { label: '刷新', click: () => event.sender.send('webview-reload') },
+      { type: 'separator' },
+      { role: 'cut', label: '剪切' },
+      { role: 'copy', label: '复制' },
+      { role: 'paste', label: '粘贴' },
+      { role: 'selectAll', label: '全选' }
+    ])
+    const win = BrowserWindow.fromWebContents(event.sender)
+    if (win) {
+      menu.popup({ window: win })
+    }
   })
 
   app.on('activate', function () {

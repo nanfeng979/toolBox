@@ -1,0 +1,13 @@
+{
+  "id": "browser",
+  "name": "简易浏览器",
+  "version": "1.0.0",
+  "description": "一个可以在 VS Code 中打开网页的简易浏览器插件",
+  "author": "GitHub Copilot",
+  "icon": "globe",
+  "category": "external",
+  "main": "main.vue",
+  "settings": {
+    "defaultUrl": "https://www.baidu.com"
+  }
+}
