@@ -1,0 +1,11 @@
+{
+  "id": "hello-world",
+  "name": "Hello World",
+  "version": "1.0.0",
+  "author": "ToolBox",
+  "description": "A simple hello world plugin",
+  "main": "main.vue",
+  "icon": "heart",
+  "category": "examples",
+  "dependencies": {}
+}

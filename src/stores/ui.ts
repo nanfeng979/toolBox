@@ -35,6 +35,7 @@ export const useUIStore = defineStore('ui', () => {
     { id: 'git', icon: 'source-control', title: '源代码管理' },
     { id: 'debug', icon: 'debug-alt', title: '运行和调试' },
     { id: 'extensions', icon: 'extensions', title: '扩展' },
+    { id: 'hello-world', icon: 'heart', title: 'Hello World' },
   ])
 
   // 当前活动项

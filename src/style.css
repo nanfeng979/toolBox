@@ -43,6 +43,14 @@
   --vscode-input-background: #3c3c3c;
   --vscode-input-foreground: #cccccc;
   --vscode-input-border: #3c3c3c;
+
+  /* 按钮 */
+  --vscode-button-background: #0e639c;
+  --vscode-button-hoverBackground: #1177bb;
+  --vscode-button-foreground: #ffffff;
+
+  /* 错误 */
+  --vscode-errorForeground: #f14c4c;
 }
 
 /* 全局样式重置 */
