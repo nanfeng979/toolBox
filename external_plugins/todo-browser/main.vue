@@ -12,6 +12,7 @@ const webviewRef = ref<any>(null)
 const isLoading = ref(true)
 const isInspectMode = ref(false)
 const showSidebar = ref(true)
+const activeTodoId = ref<string | null>(null)
 
 // Add Note Dialog State
 const showNoteDialog = ref(false)
@@ -98,6 +99,10 @@ function removeTodo(id: string) {
   const key = u.origin + u.pathname
   if (allTodos.value[key]) {
     allTodos.value[key] = allTodos.value[key].filter(t => t.id !== id)
+    if (activeTodoId.value === id) {
+      activeTodoId.value = null
+      webviewRef.value?.executeJavaScript(`window.__setActiveNode(null)`)
+    }
     saveData()
     renderMarkers()
   }
@@ -154,6 +159,11 @@ const CORE_SCRIPT = `
       outline: 2px dashed #f14c4c !important; 
       cursor: crosshair !important; 
       background: rgba(241, 76, 76, 0.1) !important; 
+    }
+    .todo-active-node {
+      outline: 4px solid #007acc !important;
+      outline-offset: 2px !important;
+      transition: outline 0.2s ease-in-out !important;
     }
     .todo-marker { 
       position: absolute; 
@@ -229,6 +239,10 @@ const CORE_SCRIPT = `
     if (clone.classList && clone.classList.contains('todo-bg-highlight')) {
       clone.classList.remove('todo-bg-highlight');
     }
+    // Also remove active node class
+    if (clone.classList && clone.classList.contains('todo-active-node')) {
+      clone.classList.remove('todo-active-node');
+    }
     return clone.outerHTML;
   }
 
@@ -300,10 +314,11 @@ const CORE_SCRIPT = `
       e.preventDefault();
       e.stopPropagation();
       e.stopImmediatePropagation();
-      // 过滤掉 todo-bg-highlight
+      // 过滤掉 todo-bg-highlight 和 todo-active-node
       const target = e.target;
-      if (target.classList && target.classList.contains('todo-bg-highlight')) {
+      if (target.classList) {
         target.classList.remove('todo-bg-highlight');
+        target.classList.remove('todo-active-node');
       }
       const selector = getPath(target);
       const label = getLabelText(target);
@@ -311,24 +326,36 @@ const CORE_SCRIPT = `
     }
   }, true);
 
+  // Active Highlight
+  window.__setActiveNode = (selector) => {
+    document.querySelectorAll('.todo-active-node').forEach(el => el.classList.remove('todo-active-node'));
+    if (!selector) return;
+    const el = document.querySelector(selector);
+    if (el) {
+      el.classList.add('todo-active-node');
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  };
+
   // Render Logic
-  window.__renderMarkers = (items) => {
+  window.__renderMarkers = (items, activeId) => {
     document.querySelectorAll('.todo-marker').forEach(el => el.remove());
-    items.forEach(item => {
-      try {
-        const el = document.querySelector(item.selector);
-        if (el) {
-          const rect = el.getBoundingClientRect();
-          const m = document.createElement('div');
-          m.className = 'todo-marker';
-          m.innerText = 'T';
-          m.title = item.note;
-          m.style.top = (rect.top + window.scrollY - 12) + 'px'; // Offset slightly
-          m.style.left = (rect.right + window.scrollX - 12) + 'px';
-          document.body.appendChild(m);
-        }
-      } catch(e) {}
-    });
+    if (!activeId) return;
+    const item = items.find(i => i.id === activeId);
+    if (!item) return;
+    try {
+      const el = document.querySelector(item.selector);
+      if (el) {
+        const rect = el.getBoundingClientRect();
+        const m = document.createElement('div');
+        m.className = 'todo-marker';
+        m.innerText = 'T';
+        m.title = item.note;
+        m.style.top = (rect.top + window.scrollY - 12) + 'px';
+        m.style.left = (rect.right + window.scrollX - 12) + 'px';
+        document.body.appendChild(m);
+      }
+    } catch(e) {}
   };
 })();
 `
@@ -348,31 +375,21 @@ function updateInspectMode() {
 function renderMarkers() {
   try {
     const todos = currentTodos.value
-    // 深拷贝以移除 Proxy
     const plainTodos = JSON.parse(JSON.stringify(todos))
+    const activeId = activeTodoId.value
     if (webviewRef.value) {
-      webviewRef.value.executeJavaScript(`window.__renderMarkers(${JSON.stringify(plainTodos)})`)
+      webviewRef.value.executeJavaScript(`window.__renderMarkers(${JSON.stringify(plainTodos)}, ${JSON.stringify(activeId)})`)
     }
   } catch (e) {
     console.error('Render Markers Failed', e)
   }
 }
 
-function scrollToElement(selector: string) {
-  const code = `
-    (function(){
-      const selector = ${JSON.stringify(selector)};
-      const el = document.querySelector(selector);
-      if(el) {
-        el.scrollIntoView({behavior:'smooth', block:'center'});
-        el.style.transition = 'all 0.5s';
-        const old = el.style.outline;
-        el.style.outline = '5px solid #007acc';
-        setTimeout(() => { el.style.outline = old; }, 1000);
-      }
-    })()
-  `
+function scrollToElement(todo: any) {
+  activeTodoId.value = todo.id
+  const code = `window.__setActiveNode(${JSON.stringify(todo.selector)})`
   webviewRef.value?.executeJavaScript(code)
+  renderMarkers()
 }
 
 // --- Lifecycle ---
@@ -473,11 +490,11 @@ watch(isInspectMode, () => {
             v-for="todo in currentTodos" 
             :key="todo.id" 
             class="todo-item"
-            :class="{ done: todo.done }"
+            :class="{ done: todo.done, active: activeTodoId === todo.id }"
           >
             <div class="todo-row">
               <input type="checkbox" :checked="todo.done" @change="toggleDone(todo)" />
-              <div class="todo-content" @click="scrollToElement(todo.selector)">
+              <div class="todo-content" @click="scrollToElement(todo)">
                 <div class="todo-note">{{ todo.note }}</div>
                 <div class="todo-time">{{ new Date(todo.createdAt).toLocaleString() }}</div>
               </div>
@@ -650,6 +667,11 @@ watch(isInspectMode, () => {
   border: 1px solid transparent;
 }
 .todo-item:hover {
+  border-color: var(--vscode-focusBorder);
+}
+.todo-item.active {
+  background: var(--vscode-list-activeSelectionBackground);
+  color: var(--vscode-list-activeSelectionForeground);
   border-color: var(--vscode-focusBorder);
 }
 .todo-item.done {
