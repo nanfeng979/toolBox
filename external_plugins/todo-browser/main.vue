@@ -212,13 +212,13 @@ const CORE_SCRIPT = `
 
   // Selector Generator
   function getPath(element) {
-      if (element.id !== '') return "#" + element.id;
+      if (element.id !== '') return "#" + CSS.escape(element.id);
       if (element === document.body) return element.tagName;
       var ix = 0;
       var siblings = element.parentNode.childNodes;
       for (var i = 0; i < siblings.length; i++) {
           var sibling = siblings[i];
-          if (sibling === element) return getPath(element.parentNode) + '>' + element.tagName + ':nth-child(' + (ix + 1) + ')';
+          if (sibling === element) return getPath(element.parentNode) + '>' + element.tagName + ':nth-of-type(' + (ix + 1) + ')';
           if (sibling.nodeType === 1 && sibling.tagName === element.tagName) ix++;
       }
   }
@@ -361,7 +361,8 @@ function renderMarkers() {
 function scrollToElement(selector: string) {
   const code = `
     (function(){
-      const el = document.querySelector('${selector}');
+      const selector = ${JSON.stringify(selector)};
+      const el = document.querySelector(selector);
       if(el) {
         el.scrollIntoView({behavior:'smooth', block:'center'});
         el.style.transition = 'all 0.5s';
