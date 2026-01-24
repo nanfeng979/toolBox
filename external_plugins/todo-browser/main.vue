@@ -161,9 +161,9 @@ const CORE_SCRIPT = `
       background: rgba(241, 76, 76, 0.1) !important; 
     }
     .todo-active-node {
-      outline: 4px solid #007acc !important;
-      outline-offset: 2px !important;
-      transition: outline 0.2s ease-in-out !important;
+      box-shadow: inset 0 0 0 4px #007acc !important;
+      outline: none !important;
+      transition: box-shadow 0.2s ease-in-out !important;
     }
     .todo-marker { 
       position: absolute; 
