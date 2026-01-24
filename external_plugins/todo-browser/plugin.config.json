@@ -1,0 +1,13 @@
+{
+  "id": "todo-browser",
+  "name": "Todo Browser",
+  "version": "1.0.0",
+  "description": "Browser with visual task marking for developers.",
+  "author": "GitHub Copilot",
+  "icon": "checklist",
+  "category": "external",
+  "main": "main.vue",
+  "settings": {
+    "defaultUrl": "https://cn.vuejs.org/"
+  }
+}
