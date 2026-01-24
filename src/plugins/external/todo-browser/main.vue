@@ -246,6 +246,30 @@ const CORE_SCRIPT = `
     return clone.outerHTML;
   }
 
+  // Visibility Helper
+  const isVisible = (el) => {
+    if (!el) return false;
+    const style = window.getComputedStyle(el);
+    if (style.display === 'none') return false;
+    if (style.visibility === 'hidden') return false;
+    // Check size - offsetWidth/Height are 0 for display:none
+    if (el.offsetWidth === 0 && el.offsetHeight === 0) return false;
+    return true;
+  };
+
+  const getEffectiveNode = (selector) => {
+    try {
+      let el = document.querySelector(selector);
+      if (!el) return null;
+      let current = el;
+      while (current && current !== document.body && current !== document.documentElement) {
+        if (isVisible(current)) return current;
+        current = current.parentElement;
+      }
+      return isVisible(document.body) ? document.body : null;
+    } catch(e) { return null; }
+  };
+
   // Inspect Interaction
   let highlighted = null;
   window.__setInspectMode = (val) => {
@@ -330,7 +354,7 @@ const CORE_SCRIPT = `
   window.__setActiveNode = (selector) => {
     document.querySelectorAll('.todo-active-node').forEach(el => el.classList.remove('todo-active-node'));
     if (!selector) return;
-    const el = document.querySelector(selector);
+    const el = getEffectiveNode(selector);
     if (el) {
       el.classList.add('todo-active-node');
       el.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -338,25 +362,75 @@ const CORE_SCRIPT = `
   };
 
   // Render Logic
+  let lastItems = [];
+  let lastActiveId = null;
+  let markerEl = null;
+  let lastActiveNode = null;
+
   window.__renderMarkers = (items, activeId) => {
-    document.querySelectorAll('.todo-marker').forEach(el => el.remove());
-    if (!activeId) return;
-    const item = items.find(i => i.id === activeId);
-    if (!item) return;
-    try {
-      const el = document.querySelector(item.selector);
-      if (el) {
-        const rect = el.getBoundingClientRect();
-        const m = document.createElement('div');
-        m.className = 'todo-marker';
-        m.innerText = 'T';
-        m.title = item.note;
-        m.style.top = (rect.top + window.scrollY - 12) + 'px';
-        m.style.left = (rect.right + window.scrollX - 12) + 'px';
-        document.body.appendChild(m);
-      }
-    } catch(e) {}
+    lastItems = items;
+    lastActiveId = activeId;
+    updateMarkerImmediate();
   };
+
+  function updateMarkerImmediate() {
+    // Clean up old marker if no active or items empty
+    if (!lastActiveId || !lastItems.length) {
+      if (markerEl) {
+        markerEl.remove();
+        markerEl = null;
+      }
+      if (lastActiveNode) {
+        lastActiveNode.classList.remove('todo-active-node');
+        lastActiveNode = null;
+      }
+      return;
+    }
+
+    const item = lastItems.find(i => i.id === lastActiveId);
+    if (!item) {
+      if (markerEl) markerEl.style.display = 'none';
+      if (lastActiveNode) {
+        lastActiveNode.classList.remove('todo-active-node');
+        lastActiveNode = null;
+      }
+      return;
+    }
+
+    const el = getEffectiveNode(item.selector);
+    if (el) {
+      if (!markerEl) {
+        markerEl = document.createElement('div');
+        markerEl.className = 'todo-marker';
+        markerEl.innerText = 'T';
+        document.body.appendChild(markerEl);
+      }
+      
+      const rect = el.getBoundingClientRect();
+      markerEl.style.display = 'block';
+      markerEl.title = item.note;
+      markerEl.style.top = (rect.top + window.scrollY - 12) + 'px';
+      markerEl.style.left = (rect.right + window.scrollX - 12) + 'px';
+      // 动态高亮
+      if (lastActiveNode && lastActiveNode !== el) {
+        lastActiveNode.classList.remove('todo-active-node');
+        lastActiveNode = null;
+      }
+      if (!el.classList.contains('todo-active-node')) {
+        el.classList.add('todo-active-node');
+        lastActiveNode = el;
+      }
+    } else {
+      if (markerEl) markerEl.style.display = 'none';
+      if (lastActiveNode) {
+        lastActiveNode.classList.remove('todo-active-node');
+        lastActiveNode = null;
+      }
+    }
+  }
+
+  // Backgroud sync to handle dynamic visibility and layout changes
+  setInterval(updateMarkerImmediate, 500);
 })();
 `
 
