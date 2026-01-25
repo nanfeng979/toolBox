@@ -183,16 +183,26 @@ const CORE_SCRIPT = `
       font-weight: bold;
     }
     .todo-marker:hover::after {
-      content: attr(title);
+      content: attr(data-note);
       position: absolute;
       top: 100%;
       left: 50%;
       transform: translateX(-50%);
-      background: #333;
-      padding: 5px 10px;
+      background: #313131;
+      color: #ccc;
+      padding: 6px 12px;
+      border: 1px solid #454545;
       border-radius: 4px;
-      white-space: nowrap;
+      white-space: pre-wrap;
       margin-top: 5px;
+      font-size: 11px;
+      font-weight: normal;
+      min-width: 150px;
+      max-width: 300px;
+      word-break: break-all;
+      z-index: 1000;
+      box-shadow: 0 4px 8px rgba(0,0,0,0.3);
+      text-align: left;
     }
     #todo-browser-inspector-label {
       position: fixed;
@@ -408,7 +418,8 @@ const CORE_SCRIPT = `
       
       const rect = el.getBoundingClientRect();
       markerEl.style.display = 'block';
-      markerEl.title = item.note;
+      markerEl.title = '';
+      markerEl.setAttribute('data-note', item.note);
       markerEl.style.top = (rect.top + window.scrollY - 12) + 'px';
       markerEl.style.left = (rect.right + window.scrollX - 12) + 'px';
       // 动态高亮
@@ -590,13 +601,14 @@ watch(isInspectMode, () => {
         <div v-if="showNoteDialog" class="dialog-overlay">
           <div class="dialog-box">
             <h3>添加备注</h3>
-            <p class="dialog-tip">目标: {{ pendingLabel }}</p>
-            <input 
+            <p class="dialog-tip">目标:<br>{{ pendingLabel }}</p>
+            <textarea 
               v-model="noteInput" 
               placeholder="请输入问题或修改建议..." 
-              @keyup.enter="confirmAddTodo"
+              @keydown.ctrl.enter="confirmAddTodo"
               v-focus
-            />
+              rows="4"
+            ></textarea>
             <div class="dialog-actions">
               <button @click="cancelAddTodo">取消</button>
               <button class="primary" @click="confirmAddTodo">确定</button>
@@ -751,14 +763,21 @@ watch(isInspectMode, () => {
 }
 
 .dialog-box h3 { margin-bottom: 10px; font-size: 14px; }
-.dialog-tip { font-size: 11px; opacity: 0.7; margin-bottom: 8px; word-break: break-all; }
-.dialog-box input {
+.dialog-tip { font-size: 11px; opacity: 0.7; margin-bottom: 8px; word-break: break-all; line-height: 1.4; }
+.dialog-box textarea {
   width: 100%;
   background: var(--vscode-input-background);
   color: var(--vscode-input-foreground);
   border: 1px solid var(--vscode-input-border);
   padding: 6px;
   margin-bottom: 12px;
+  resize: vertical;
+  font-family: inherit;
+  font-size: 13px;
+  outline: none;
+}
+.dialog-box textarea:focus {
+  border-color: var(--vscode-focusBorder);
 }
 
 .dialog-actions {
@@ -843,6 +862,8 @@ watch(isInspectMode, () => {
 .todo-note {
   font-size: 13px;
   margin-bottom: 4px;
+  white-space: pre-wrap;
+  word-break: break-all;
 }
 
 .todo-time {
