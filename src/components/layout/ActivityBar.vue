@@ -7,18 +7,24 @@ const ui = useUIStore()
 const pluginStore = usePluginStore()
 
 function handleActivityClick(id: string) {
-  ui.setActiveActivity(id)
-  
-  // 如果点击的是插件图标，同步打开/切换到标签页
-  const plugin = pluginStore.getPlugin(id)
-  if (plugin) {
-    ui.openTab({
-      id: `plugin:${plugin.id}`,
-      title: plugin.config.name,
-      icon: plugin.config.icon || 'package',
-      type: 'plugin',
-      pluginId: plugin.id
-    })
+  if (ui.activeActivity === id) {
+    // 如果当前已激活，再次点击则切换侧边栏可见性
+    ui.toggleSidebar()
+  } else {
+    ui.setActiveActivity(id)
+    // 如果切换到新活动，确保侧边栏可见
+    if (!ui.sidebarVisible) ui.toggleSidebar()
+    // 如果点击的是插件图标，同步打开/切换到标签页
+    const plugin = pluginStore.getPlugin(id)
+    if (plugin) {
+      ui.openTab({
+        id: `plugin:${plugin.id}`,
+        title: plugin.config.name,
+        icon: plugin.config.icon || 'package',
+        type: 'plugin',
+        pluginId: plugin.id
+      })
+    }
   }
 }
 </script>

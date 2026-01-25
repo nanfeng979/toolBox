@@ -570,7 +570,6 @@ watch(isInspectMode, () => {
           class="webview"
           :src="url"
           allowpopups
-          style="width:100%; height:100%; display:flex;"
         ></webview>
         <div v-if="isLoading" class="loading-overlay">Loading...</div>
         
@@ -694,10 +693,16 @@ watch(isInspectMode, () => {
 .webview-container {
   flex: 1;
   position: relative;
-  display: flex;
+  background-color: #ffffff;
+  overflow: hidden;
 }
 
 .webview {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
   border: none;
 }
 

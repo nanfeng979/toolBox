@@ -153,7 +153,6 @@ onUnmounted(() => {
         class="webview-frame"
         :src="url" 
         allowpopups
-        style="width:100%; height:100%; display:flex; pointer-events:auto;"
       ></webview>
       <div v-if="isLoading" class="loading-bar"></div>
     </div>
@@ -251,12 +250,15 @@ onUnmounted(() => {
   flex: 1;
   position: relative;
   background: #fff;
-  display: flex;
   overflow: hidden; /* 防止 webview 溢出 */
 }
 
 .webview-frame {
-  flex: 1;
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
   border: none;
 }
 
