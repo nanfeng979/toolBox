@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { ref, onMounted, onUnmounted, computed, nextTick, watch } from 'vue'
+import { ElInput, ElPopover, ElTree, ElButton } from 'element-plus'
+import 'element-plus/dist/index.css'
 
 const props = defineProps<{
   config: any
@@ -17,6 +19,8 @@ const activeTodoId = ref<string | null>(null)
 // Add Note Dialog State
 const showNoteDialog = ref(false)
 const noteInput = ref('')
+const groupInput = ref('') // New
+const showGroupPopover = ref(false)
 const pendingSelector = ref('')
 const pendingLabel = ref('')
 
@@ -24,6 +28,7 @@ interface TodoItem {
   id: string
   selector: string
   note: string
+  group?: string // New
   createdAt: number
   done: boolean
 }
@@ -36,6 +41,160 @@ const currentTodos = computed(() => {
   const key = u.origin + u.pathname
   return allTodos.value[key] || []
 })
+
+// Element Tree Data for Dropdown
+const elementTreeData = computed(() => {
+  const transform = (node: GroupNode): any => {
+    const childrenVals = Object.values(node.children)
+    // sort by name?
+    childrenVals.sort((a,b) => a.name.localeCompare(b.name))
+    
+    const children = childrenVals.map(transform)
+    
+    return {
+      label: node.name,
+      value: node.fullPath,
+      children: children.length ? children : undefined
+    }
+  }
+  // Root children
+  const roots = Object.values(todoTree.value.children).sort((a,b) => a.name.localeCompare(b.name))
+  return roots.map(transform)
+})
+
+const handleGroupSelect = (data: any) => {
+  // Add spaces around / for display
+  groupInput.value = data.value.split('/').join(' / ')
+  // showGroupPopover.value = false 
+}
+
+// Expanded state for tree
+const expandedGroups = ref<Record<string, boolean>>({})
+
+// Tree Structure
+interface GroupNode {
+  name: string
+  fullPath: string
+  children: Record<string, GroupNode>
+  todos: TodoItem[]
+}
+
+const todoTree = computed(() => {
+  const root: GroupNode = { name: 'Root', fullPath: '', children: {}, todos: [] }
+  
+  currentTodos.value.forEach(todo => {
+    const path = todo.group || '默认组'
+    const parts = path.split('/').filter(p => p.trim() !== '')
+    
+    let current = root
+    let currentPath = ''
+    
+    parts.forEach((part, index) => {
+      currentPath = currentPath ? `${currentPath}/${part}` : part
+      if (!current.children[part]) {
+        current.children[part] = {
+          name: part,
+          fullPath: currentPath,
+          children: {},
+          todos: []
+        }
+      }
+      current = current.children[part]
+      
+      if (expandedGroups.value[currentPath] === undefined) {
+        expandedGroups.value[currentPath] = true
+      }
+    })
+    
+    current.todos.push(todo)
+  })
+  
+  return root
+})
+
+const flatDisplayList = computed(() => {
+  const list: any[] = []
+  
+  function walk(node: GroupNode, level: number) {
+    const childKeys = Object.keys(node.children).sort()
+    childKeys.forEach(key => {
+      const child = node.children[key]
+      list.push({
+        type: 'group',
+        id: child.fullPath,
+        name: child.name,
+        path: child.fullPath,
+        level: level,
+        expanded: !!expandedGroups.value[child.fullPath]
+      })
+      
+      if (expandedGroups.value[child.fullPath]) {
+        walk(child, level + 1)
+      }
+    })
+    
+    node.todos.forEach(todo => {
+      list.push({
+        type: 'todo',
+        id: todo.id,
+        todo: todo,
+        level: level
+      })
+    })
+  }
+  
+  walk(todoTree.value, 0)
+  return list
+})
+
+function toggleGroup(path: string) {
+  expandedGroups.value[path] = !expandedGroups.value[path]
+}
+
+// Context Menu
+const contextMenu = ref({ visible: false, x: 0, y: 0, path: '' })
+const onGroupContextMenu = (e: MouseEvent, path: string) => {
+  e.preventDefault()
+  contextMenu.value = {
+    visible: true,
+    x: e.clientX,
+    y: e.clientY,
+    path
+  }
+}
+const closeContextMenu = () => {
+  contextMenu.value.visible = false
+}
+const deleteGroup = () => {
+  const targetPath = contextMenu.value.path
+  if (!targetPath) return closeContextMenu()
+    
+  // Check if valid using confirm?
+  // Native confirm is easiest
+  if(!confirm(`确定要删除组 "${targetPath}" 及其下所有待办吗?`)) {
+    return closeContextMenu()
+  }
+
+  const u = new URL(url.value)
+  const key = u.origin + u.pathname
+  const todos = allTodos.value[key] || []
+  
+  const newTodos = todos.filter(t => {
+    const g = t.group || '默认组'
+    return g !== targetPath && !g.startsWith(targetPath + '/')
+  })
+  
+  allTodos.value[key] = newTodos
+  
+  if (activeTodoId.value && !newTodos.find(t => t.id === activeTodoId.value)) {
+    activeTodoId.value = null
+    webviewRef.value?.executeJavaScript(`window.__setActiveNode(null)`)
+  }
+  
+  saveData()
+  renderMarkers()
+  closeContextMenu()
+}
 
 // Persistence
 const STORAGE_KEY = 'todo-browser-data'
@@ -58,11 +217,14 @@ function initiateAddTodo(selector: string, label: string) {
   pendingSelector.value = selector
   pendingLabel.value = label
   noteInput.value = ''
+  groupInput.value = '' // Reset group input
   showNoteDialog.value = true
 }
 
 function confirmAddTodo() {
   const text = noteInput.value.trim() || '未命名待办'
+  const rawGroup = groupInput.value || '默认组'
+  const group = rawGroup.split('/').map(s => s.trim()).filter(s => s).join('/') || '默认组'
   const selector = pendingSelector.value
   
   const u = new URL(url.value)
@@ -74,6 +236,7 @@ function confirmAddTodo() {
     id: Date.now().toString(),
     selector,
     note: text,
+    group: group,
     createdAt: Date.now(),
     done: false
   }
@@ -83,6 +246,7 @@ function confirmAddTodo() {
   renderMarkers()
   
   showNoteDialog.value = false
+  showGroupPopover.value = false // Close
   
   // Exit inspect mode automatically
   isInspectMode.value = false
@@ -602,6 +766,36 @@ watch(isInspectMode, () => {
           <div class="dialog-box">
             <h3>添加备注</h3>
             <p class="dialog-tip">目标:<br>{{ pendingLabel }}</p>
+            
+            <p class="dialog-tip smaller">分组 (用/分割层级):</p>
+            <div class="group-select-container">
+              <el-popover
+                v-model:visible="showGroupPopover"
+                trigger="click"
+                placement="bottom-start"
+                :width="280"
+                popper-class="dark-popper"
+              >
+                <template #reference>
+                  <el-input 
+                    v-model="groupInput" 
+                    placeholder="默认组 (例如: Project/UI)" 
+                    size="small"
+                  />
+                </template>
+                <div class="group-tree-wrapper">
+                  <el-tree
+                    :data="elementTreeData"
+                    :expand-on-click-node="false"
+                    default-expand-all
+                    @node-click="handleGroupSelect"
+                    empty-text="暂无分组"
+                  ></el-tree>
+                </div>
+              </el-popover>
+            </div>
+
+            <p class="dialog-tip smaller">备注内容:</p>
             <textarea 
               v-model="noteInput" 
               placeholder="请输入问题或修改建议..." 
@@ -622,31 +816,90 @@ watch(isInspectMode, () => {
         <div class="sidebar-header">
           <span>页面待办 ({{ currentTodos.length }})</span>
         </div>
-        <div class="todo-list">
+        <div class="todo-list tree-view">
           <div v-if="currentTodos.length === 0" class="empty-tip">
             点击上方 "🎯" 按钮，然后点击页面元素开始记录。
           </div>
+          
           <div 
-            v-for="todo in currentTodos" 
-            :key="todo.id" 
-            class="todo-item"
-            :class="{ done: todo.done, active: activeTodoId === todo.id }"
-            @click.stop
+            v-for="item in flatDisplayList" 
+            :key="item.type + '-' + item.id"
+            class="tree-row"
+            :class="{ 
+              'group-row': item.type === 'group', 
+              'todo-row-item': item.type === 'todo',
+              'active': item.type === 'todo' && activeTodoId === item.id 
+            }"
+            :style="{ paddingLeft: (item.level * 12 + 8) + 'px' }"
+            @click.stop="item.type === 'group' ? toggleGroup(item.path) : null"
+            @contextmenu.prevent="item.type === 'group' ? onGroupContextMenu($event, item.path) : null"
           >
-            <div class="todo-row">
-              <input type="checkbox" :checked="todo.done" @change="toggleDone(todo)" />
-              <div class="todo-content" @click="scrollToElement(todo)">
-                <div class="todo-note">{{ todo.note }}</div>
-                <div class="todo-time">{{ new Date(todo.createdAt).toLocaleString() }}</div>
+            <!-- Group Row -->
+            <template v-if="item.type === 'group'">
+              <span class="chevron" :class="{ 'is-open': item.expanded }">
+                <svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor"><path d="M6 12.796V3.204L11.481 8 6 12.796zm.659-8.935v8.278L10.144 8 6.659 3.861z"/></svg>
+              </span>
+              <span class="folder-icon">
+                <svg v-if="!item.expanded" width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M14.5 3H7.71l-1.85-1.85-.35-.15H1.5C.67 1 0 1.67 0 2.5v11c0 .83.67 1.5 1.5 1.5h13c.83 0 1.5-.67 1.5-1.5v-9c0-.83-.67-1.5-1.5-1.5zM15 13.5c0 .28-.22.5-.5.5h-13a.48.48 0 0 1-.5-.5v-11c0-.28.22-.5.5-.5h4.15l1.85 1.85.35.15H14.5c.28 0 .5.22.5.5v9z"/></svg>
+                <svg v-else width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M14.5 5h-13c-.83 0-1.5.67-1.5 1.5v6c0 .83.67 1.5 1.5 1.5h13c.83 0 1.5-.67 1.5-1.5v-6c0-.83-.67-1.5-1.5-1.5zm.5 7.5c0 .28-.22.5-.5.5h-13a.48.48 0 0 1-.5-.5v-6c0-.28.22-.5.5-.5h13c.28 0 .5.22.5.5v6zm-13.5-9h4l1.5 1.5h1V4H7l-1.5-1.5H1.5c-.28 0-.5.22-.5.5v1H0V3c0-.83.67-1.5 1.5-1.5z"/></svg>
+              </span>
+              <span class="group-name">{{ item.name }}</span>
+            </template>
+
+            <!-- Todo Row -->
+            <template v-else>
+              <div class="todo-item" :class="{ done: item.todo.done }" @click.stop>
+                <div class="todo-inner-row">
+                  <input type="checkbox" :checked="item.todo.done" @change="toggleDone(item.todo)" />
+                  <div class="todo-content" @click="scrollToElement(item.todo)">
+                    <div class="todo-note">{{ item.todo.note }}</div>
+                    <div class="todo-time">{{ new Date(item.todo.createdAt).toLocaleString() }}</div>
+                  </div>
+                  <button class="del-btn" @click="removeTodo(item.todo.id)">×</button>
+                </div>
               </div>
-              <button class="del-btn" @click="removeTodo(todo.id)">×</button>
-            </div>
+            </template>
           </div>
         </div>
       </div>
     </div>
+    <!-- Context Menu -->
+    <div v-if="contextMenu.visible" class="ctx-backdrop" @click="closeContextMenu" @contextmenu.prevent="closeContextMenu"></div>
+    <div 
+      v-if="contextMenu.visible" 
+      class="ctx-menu" 
+      :style="{ top: contextMenu.y + 'px', left: contextMenu.x + 'px' }"
+      @contextmenu.prevent
+    >
+      <div class="ctx-item" @click="deleteGroup">删除组</div>
+      <div class="ctx-item" @click="closeContextMenu">取消</div>
+    </div>
   </div>
 </template>
+
+<style>
+/* Unscoped styles for Element Plus Popover */
+.dark-popper.el-popover.el-popper {
+  background: var(--vscode-sideBar-background) !important;
+  border: 1px solid var(--vscode-widget-border) !important;
+  color: #ffffff !important;
+  padding: 4px !important;
+}
+.dark-popper .el-popper__arrow::before {
+  background: var(--vscode-sideBar-background) !important;
+  border-color: var(--vscode-widget-border) !important;
+}
+.dark-popper .el-tree {
+  background: transparent !important;
+  color: var(--vscode-foreground) !important;
+}
+.dark-popper .el-tree-node__content:hover {
+  background-color: var(--vscode-list-hoverBackground) !important;
+}
+.dark-popper .el-tree-node:focus > .el-tree-node__content {
+  background-color: var(--vscode-list-activeSelectionBackground) !important;
+}
+</style>
 
 <style scoped>
 .todo-browser {
@@ -665,6 +918,7 @@ watch(isInspectMode, () => {
   background: var(--vscode-editorGroupHeader-tabsBackground);
   border-bottom: 1px solid var(--vscode-panel-border);
   gap: 10px;
+  color: #ffffff;
 }
 
 .nav-grp, .tool-grp {
@@ -686,7 +940,7 @@ watch(isInspectMode, () => {
 .nav-grp button, .tool-grp button {
   background: none;
   border: none;
-  color: var(--vscode-foreground);
+  color: #ffffff;
   cursor: pointer;
   padding: 4px 6px;
   border-radius: 4px;
@@ -764,6 +1018,22 @@ watch(isInspectMode, () => {
 
 .dialog-box h3 { margin-bottom: 10px; font-size: 14px; }
 .dialog-tip { font-size: 11px; opacity: 0.7; margin-bottom: 8px; word-break: break-all; line-height: 1.4; }
+.dialog-tip.smaller { margin-bottom: 4px; margin-top: 8px; opacity: 0.9; }
+
+.group-input {
+  width: 100%;
+  background: var(--vscode-input-background);
+  color: var(--vscode-input-foreground);
+  border: 1px solid var(--vscode-input-border);
+  padding: 4px 6px;
+  margin-bottom: 8px;
+  font-size: 12px;
+  outline: none;
+}
+.group-input:focus {
+  border-color: var(--vscode-focusBorder);
+}
+
 .dialog-box textarea {
   width: 100%;
   background: var(--vscode-input-background);
@@ -822,25 +1092,71 @@ watch(isInspectMode, () => {
 .todo-list {
   flex: 1;
   overflow-y: auto;
-  padding: 10px;
+}
+
+.tree-view {
+  user-select: none;
+}
+
+.tree-row {
+  display: flex;
+  align-items: center;
+  padding: 4px 8px;
+  cursor: pointer;
+  min-height: 22px;
+}
+
+.tree-row:hover {
+  background: var(--vscode-list-hoverBackground);
+}
+
+.tree-row.active {
+  background: var(--vscode-list-activeSelectionBackground);
+  color: var(--vscode-list-activeSelectionForeground);
+}
+
+.group-row {
+  font-weight: 600;
+  font-size: 12px;
+  color: var(--vscode-sideBarTitle-foreground);
+  gap: 6px;
+}
+
+.chevron {
+  transition: transform 0.1s ease;
+  display: flex;
+  align-items: center;
+  opacity: 0.8;
+}
+
+.chevron.is-open {
+  transform: rotate(0deg); /* The icon itself is already rotated if it's open or not? Wait, VS Code chevron points right when closed, down when open. */
+}
+/* My SVG is a right-pointing triangle. Let's adjust. */
+.chevron svg {
+  transform: rotate(0deg); 
+  transition: transform 0.1s ease;
+}
+.chevron.is-open svg {
+  transform: rotate(90deg);
+}
+
+.folder-icon {
+  display: flex;
+  align-items: center;
+  opacity: 0.8;
+}
+
+.todo-row-item {
+  padding-top: 2px;
+  padding-bottom: 2px;
 }
 
 .todo-item {
-  background: var(--vscode-list-activeSelectionBackground); /* Default bg */
-  background: rgba(255,255,255,0.05);
-  margin-bottom: 8px;
-  padding: 8px;
+  flex: 1;
   border-radius: 4px;
-  border: 1px solid transparent;
 }
-.todo-item:hover {
-  border-color: var(--vscode-focusBorder);
-}
-.todo-item.active {
-  background: var(--vscode-list-activeSelectionBackground);
-  color: var(--vscode-list-activeSelectionForeground);
-  border-color: var(--vscode-focusBorder);
-}
+
 .todo-item.done {
   opacity: 0.6;
 }
@@ -848,7 +1164,7 @@ watch(isInspectMode, () => {
   text-decoration: line-through;
 }
 
-.todo-row {
+.todo-inner-row {
   display: flex;
   align-items: flex-start;
   gap: 8px;
@@ -861,14 +1177,14 @@ watch(isInspectMode, () => {
 
 .todo-note {
   font-size: 13px;
-  margin-bottom: 4px;
+  margin-bottom: 2px;
   white-space: pre-wrap;
   word-break: break-all;
 }
 
 .todo-time {
-  font-size: 11px;
-  opacity: 0.7;
+  font-size: 10px;
+  opacity: 0.6;
 }
 
 .del-btn {
@@ -878,6 +1194,7 @@ watch(isInspectMode, () => {
   cursor: pointer;
   opacity: 0.5;
   font-size: 16px;
+  padding: 0 4px;
 }
 .del-btn:hover {
   opacity: 1;
@@ -889,5 +1206,56 @@ watch(isInspectMode, () => {
   font-size: 12px;
   text-align: center;
   margin-top: 20px;
+}
+
+.group-select-container {
+  margin-bottom: 8px;
+}
+
+.group-tree-wrapper {
+  max-height: 200px;
+  overflow-y: auto;
+}
+
+/* Context Menu */
+.ctx-backdrop {
+  position: fixed;
+  top: 0; left: 0; right: 0; bottom: 0;
+  z-index: 9998;
+}
+
+.ctx-menu {
+  position: fixed;
+  z-index: 9999;
+  background: var(--vscode-menu-background);
+  color: var(--vscode-menu-foreground);
+  border: 1px solid var(--vscode-menu-border, #454545);
+  box-shadow: 0 2px 8px rgba(0,0,0,0.5);
+  padding: 4px 0;
+  border-radius: 3px;
+  min-width: 120px;
+}
+
+.ctx-item {
+  padding: 6px 16px;
+  cursor: pointer;
+  font-size: 13px;
+}
+
+.ctx-item:hover {
+  background: var(--vscode-menu-selectionBackground);
+  color: var(--vscode-menu-selectionForeground);
+}
+
+/* Deep override for Element Plus Input inside Scoped */
+:deep(.el-input__wrapper) {
+  background-color: var(--vscode-input-background) !important;
+  box-shadow: 0 0 0 1px var(--vscode-input-border) inset !important;
+}
+:deep(.el-input__inner) {
+  color: #ffffff !important;
+}
+:deep(.el-input__wrapper.is-focus) {
+  box-shadow: 0 0 0 1px var(--vscode-focusBorder) inset !important;
 }
 </style>
