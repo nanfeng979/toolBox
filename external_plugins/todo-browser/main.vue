@@ -65,7 +65,8 @@ const elementTreeData = computed(() => {
 const handleGroupSelect = (data: any) => {
   // Add spaces around / for display
   groupInput.value = data.value.split('/').join(' / ')
-  // showGroupPopover.value = false 
+  // Close the popover immediately after selecting an item
+  showGroupPopover.value = false
 }
 
 // Expanded state for tree
@@ -891,7 +892,12 @@ watch(isInspectMode, () => {
 }
 .dark-popper .el-tree {
   background: transparent !important;
-  color: var(--vscode-foreground) !important;
+}
+/* Ensure all tree node text and labels are white */
+.dark-popper .el-tree-node__content,
+.dark-popper .el-tree-node__content .el-tree-node__label,
+.dark-popper .el-tree-node__content * {
+  color: #ffffff !important;
 }
 .dark-popper .el-tree-node__content:hover {
   background-color: var(--vscode-list-hoverBackground) !important;

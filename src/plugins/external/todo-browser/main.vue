@@ -65,7 +65,8 @@ const elementTreeData = computed(() => {
 const handleGroupSelect = (data: any) => {
   // Add spaces around / for display
   groupInput.value = data.value.split('/').join(' / ')
-  // showGroupPopover.value = false 
+  // Close the popover immediately after selecting an item
+  showGroupPopover.value = false
 }
 
 // Expanded state for tree
@@ -764,7 +765,7 @@ watch(isInspectMode, () => {
         <!-- Note Input Dialog Overlay -->
         <div v-if="showNoteDialog" class="dialog-overlay">
           <div class="dialog-box">
-            <h3>添加备注</h3>
+            <h3>添加todo</h3>
             <p class="dialog-tip">目标:<br>{{ pendingLabel }}</p>
             
             <p class="dialog-tip smaller">分组 (用/分割层级):</p>
@@ -795,7 +796,7 @@ watch(isInspectMode, () => {
               </el-popover>
             </div>
 
-            <p class="dialog-tip smaller">备注内容:</p>
+            <p class="dialog-tip smaller">todo内容:</p>
             <textarea 
               v-model="noteInput" 
               placeholder="请输入问题或修改建议..." 
@@ -891,7 +892,12 @@ watch(isInspectMode, () => {
 }
 .dark-popper .el-tree {
   background: transparent !important;
-  color: var(--vscode-foreground) !important;
+}
+/* Ensure all tree node text and labels are white */
+.dark-popper .el-tree-node__content,
+.dark-popper .el-tree-node__content .el-tree-node__label,
+.dark-popper .el-tree-node__content * {
+  color: #ffffff !important;
 }
 .dark-popper .el-tree-node__content:hover {
   background-color: var(--vscode-list-hoverBackground) !important;
