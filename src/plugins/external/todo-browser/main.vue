@@ -460,10 +460,23 @@ function renderMarkers() {
 }
 
 function scrollToElement(todo: any) {
-  activeTodoId.value = todo.id
-  const code = `window.__setActiveNode(${JSON.stringify(todo.selector)})`
-  webviewRef.value?.executeJavaScript(code)
+  if (activeTodoId.value === todo.id) {
+    activeTodoId.value = null
+    webviewRef.value?.executeJavaScript(`window.__setActiveNode(null)`)
+  } else {
+    activeTodoId.value = todo.id
+    const code = `window.__setActiveNode(${JSON.stringify(todo.selector)})`
+    webviewRef.value?.executeJavaScript(code)
+  }
   renderMarkers()
+}
+
+function clearActiveTodo() {
+  if (activeTodoId.value !== null) {
+    activeTodoId.value = null
+    webviewRef.value?.executeJavaScript(`window.__setActiveNode(null)`)
+    renderMarkers()
+  }
 }
 
 // --- IPC & DevTools ---
@@ -593,7 +606,7 @@ watch(isInspectMode, () => {
       </div>
       
       <!-- Right Sidebar: Todo List -->
-      <div v-if="showSidebar" class="todo-sidebar">
+      <div v-if="showSidebar" class="todo-sidebar" @click="clearActiveTodo">
         <div class="sidebar-header">
           <span>页面待办 ({{ currentTodos.length }})</span>
         </div>
@@ -606,6 +619,7 @@ watch(isInspectMode, () => {
             :key="todo.id" 
             class="todo-item"
             :class="{ done: todo.done, active: activeTodoId === todo.id }"
+            @click.stop
           >
             <div class="todo-row">
               <input type="checkbox" :checked="todo.done" @change="toggleDone(todo)" />
