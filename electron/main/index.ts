@@ -144,7 +144,9 @@ app.whenReady().then(() => {
       { role: 'cut', label: '剪切' },
       { role: 'copy', label: '复制' },
       { role: 'paste', label: '粘贴' },
-      { role: 'selectAll', label: '全选' }
+      { role: 'selectAll', label: '全选' },
+      { type: 'separator' },
+      { label: '检查', click: () => event.sender.send('webview-inspect', params) }
     ])
     const win = BrowserWindow.fromWebContents(event.sender)
     if (win) {

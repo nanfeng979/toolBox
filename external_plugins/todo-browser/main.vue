@@ -466,6 +466,19 @@ function scrollToElement(todo: any) {
   renderMarkers()
 }
 
+// --- IPC & DevTools ---
+const onWebviewInspect = (_: any, params: any) => {
+  if (webviewRef.value) {
+    webviewRef.value.inspectElement(params.x || 0, params.y || 0)
+  }
+}
+const onWebviewGoBack = () => webviewRef.value?.goBack()
+const onWebviewReload = () => webviewRef.value?.reload()
+
+function openDevTools() {
+  webviewRef.value?.openDevTools()
+}
+
 // --- Lifecycle ---
 onMounted(() => {
   loadData()
@@ -476,12 +489,36 @@ onMounted(() => {
     if (wb) {
       wb.addEventListener('did-stop-loading', handleDidStopLoading)
       wb.addEventListener('console-message', handleConsoleMessage)
+      
+      // @ts-ignore
+      wb.addEventListener('context-menu', (e: any) => {
+        // @ts-ignore
+        window.electron?.ipcRenderer?.send('show-webview-context-menu', {
+          canGoBack: wb.canGoBack(),
+          canGoForward: wb.canGoForward(),
+          x: e.params.x,
+          y: e.params.y
+        })
+      })
+
+      // @ts-ignore
+      window.electron?.ipcRenderer?.on('webview-inspect', onWebviewInspect)
+      // @ts-ignore
+      window.electron?.ipcRenderer?.on('webview-go-back', onWebviewGoBack)
+      // @ts-ignore
+      window.electron?.ipcRenderer?.on('webview-reload', onWebviewReload)
     }
   })
 })
 
 onUnmounted(() => {
-  // cleanup if needed
+  // @ts-ignore
+  const ipc = window.electron?.ipcRenderer
+  if (ipc) {
+    ipc.removeAllListeners('webview-inspect')
+    ipc.removeAllListeners('webview-go-back')
+    ipc.removeAllListeners('webview-reload')
+  }
 })
 
 watch(isInspectMode, () => {
@@ -495,10 +532,10 @@ watch(isInspectMode, () => {
     <div class="toolbar">
       <div class="nav-grp">
         <button @click="webviewRef?.goBack()" title="后退">
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path fill-rule="evenodd" d="M11.354 1.646a.5.5 0 0 1 0 .708L5.707 8l5.647 5.646a.5.5 0 0 1-.708.708l-6-6a.5.5 0 0 1 0-.708l6-6a.5.5 0 0 1 0-.708l6-6a.5.5 0 0 1 .708 0z"/></svg>
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><path fill-rule="evenodd" d="M11.354 1.646a.5.5 0 0 1 0 .708L5.707 8l5.647 5.646a.5.5 0 0 1-.708.708l-6-6a.5.5 0 0 1 0-.708l6-6a.5.5 0 0 1 0-.708l6-6a.5.5 0 0 1 .708 0z"/></svg>
         </button>
         <button @click="webviewRef?.reload()" title="刷新">
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M8 3a5 5 0 1 0 5 5h-1a4 4 0 1 1-4-4v1l2-2-2-2v1z"/></svg>
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><path d="M8 3a5 5 0 1 0 5 5h-1a4 4 0 1 1-4-4v1l2-2-2-2v1z"/></svg>
         </button>
       </div>
       
@@ -512,6 +549,11 @@ watch(isInspectMode, () => {
           title="标记模式：点击页面元素添加待办"
         >
           <span>🎯 标记 Todo</span>
+        </button>
+        <button class="icon-btn" @click="openDevTools" title="开发者工具">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
+            <path d="M14.7 0H1.3C.6 0 0 .6 0 1.3V11c0 .7.6 1.3 1.3 1.3H5L3.9 14.7c-.1.2.1.3.3.3h7.6c.2 0 .3-.1.3-.3l-1.1-2.4h3.7c.7 0 1.3-.6 1.3-1.3V1.3c0-.7-.6-1.3-1.3-1.3zM15 11c0 .2-.2.4-.4.4H1.4c-.2 0-.4-.2-.4-.4V1.4c0-.2.2-.4.4-.4h13.2c.2 0 .4.2.4.4V11zM2 2h12v7H2V2zm1 1h10v5H3V3z"/>
+          </svg>
         </button>
         <button class="icon-btn" @click="showSidebar = !showSidebar" title="切换列表">
           <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><path d="M2 4h12v1H2V4zm0 4h12v1H2V8zm0 4h12v1H2v-1z"/></svg>
@@ -600,6 +642,12 @@ watch(isInspectMode, () => {
   gap: 10px;
 }
 
+.nav-grp, .tool-grp {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
 .url-input {
   flex: 1;
   background: var(--vscode-input-background);
@@ -615,10 +663,17 @@ watch(isInspectMode, () => {
   border: none;
   color: var(--vscode-foreground);
   cursor: pointer;
-  padding: 4px 8px;
+  padding: 4px 6px;
   border-radius: 4px;
   display: flex;
   align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.toggle-btn span {
+  margin-left: 2px;
+  font-size: 12px;
 }
 
 .nav-grp button:hover, .tool-grp button:hover {

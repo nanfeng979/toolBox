@@ -62,6 +62,11 @@ function handleDidStopLoading() {
 const onWebviewGoBack = () => goBack()
 const onWebviewGoForward = () => goForward()
 const onWebviewReload = () => refresh()
+const onWebviewInspect = (_: any, params: any) => {
+  if (webviewRef.value) {
+    webviewRef.value.inspectElement(params.x || 0, params.y || 0)
+  }
+}
 
 onMounted(() => {
   // 确保初始显示
@@ -74,11 +79,13 @@ onMounted(() => {
 
     // 右键菜单支持
     // @ts-ignore
-    wb.addEventListener('context-menu', () => {
+    wb.addEventListener('context-menu', (e: any) => {
       // @ts-ignore
       window.electron?.ipcRenderer?.send('show-webview-context-menu', {
         canGoBack: wb.canGoBack(),
-        canGoForward: wb.canGoForward()
+        canGoForward: wb.canGoForward(),
+        x: e.params.x,
+        y: e.params.y
       })
     })
 
@@ -89,6 +96,8 @@ onMounted(() => {
     window.electron?.ipcRenderer?.on('webview-go-forward', onWebviewGoForward)
     // @ts-ignore
     window.electron?.ipcRenderer?.on('webview-reload', onWebviewReload)
+    // @ts-ignore
+    window.electron?.ipcRenderer?.on('webview-inspect', onWebviewInspect)
   }
 })
 
@@ -100,6 +109,7 @@ onUnmounted(() => {
     ipc.removeAllListeners('webview-go-back')
     ipc.removeAllListeners('webview-go-forward')
     ipc.removeAllListeners('webview-reload')
+    ipc.removeAllListeners('webview-inspect')
   }
 })
 </script>
@@ -129,6 +139,11 @@ onUnmounted(() => {
       </div>
       <div class="actions">
         <button class="go-btn" @click="navigate">访问</button>
+        <button class="nav-btn" @click="webviewRef?.openDevTools()" title="开发者工具">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
+            <path d="M14.7 0H1.3C.6 0 0 .6 0 1.3V11c0 .7.6 1.3 1.3 1.3H5L3.9 14.7c-.1.2.1.3.3.3h7.6c.2 0 .3-.1.3-.3l-1.1-2.4h3.7c.7 0 1.3-.6 1.3-1.3V1.3c0-.7-.6-1.3-1.3-1.3zM15 11c0 .2-.2.4-.4.4H1.4c-.2 0-.4-.2-.4-.4V1.4c0-.2.2-.4.4-.4h13.2c.2 0 .4.2.4.4V11zM2 2h12v7H2V2zm1 1h10v5H3V3z"/>
+          </svg>
+        </button>
       </div>
     </div>
     <div class="browser-content">
@@ -224,6 +239,12 @@ onUnmounted(() => {
 
 .go-btn:hover {
   background-color: var(--vscode-button-hoverBackground);
+}
+
+.actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
 }
 
 .browser-content {
