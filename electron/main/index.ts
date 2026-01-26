@@ -1,8 +1,8 @@
-import { app, BrowserWindow, shell, ipcMain, dialog, Menu, MenuItem } from 'electron'
+import { app, BrowserWindow, shell, ipcMain, dialog, Menu, MenuItem, protocol, net } from 'electron'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import { PDFDocument } from 'pdf-lib'
 import path from 'path'
-import { fileURLToPath } from 'url'
+import { fileURLToPath, pathToFileURL } from 'url'
 import fs from 'fs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
@@ -44,7 +44,37 @@ function createWindow(): void {
   }
 }
 
+// 注册特权协议，必须在 app.ready 之前调用
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: 'local-resource',
+    privileges: {
+      secure: true,
+      supportFetchAPI: true,
+      bypassCSP: true,
+      stream: true
+    }
+  }
+])
+
 app.whenReady().then(() => {
+  // 注册本地文件协议，允许渲染进程访问本地资源
+  protocol.handle('local-resource', (request) => {
+    const url = request.url.replace('local-resource://', '')
+    const decodedPath = decodeURIComponent(url)
+    try {
+      // 处理 Windows 盘符问题 (例如 /C:/Users...)
+      let filePath = decodedPath
+      if (process.platform === 'win32' && !/^[a-zA-Z]:/.test(filePath) && /^\/[a-zA-Z]:/.test(filePath)) {
+        filePath = filePath.slice(1)
+      }
+      return net.fetch(pathToFileURL(filePath).toString())
+    } catch (error) {
+      console.error('Failed to fetch local resource:', error)
+      return new Response('Not Found', { status: 404 })
+    }
+  })
+
   electronApp.setAppUserModelId('vue-project')
 
   app.on('browser-window-created', (_, window) => {
@@ -174,6 +204,40 @@ app.whenReady().then(() => {
       console.error('Merge error:', error)
       return { success: false, error: String(error) }
     }
+  })
+
+  // 选择音频文件
+  ipcMain.handle('select-audio-files', async () => {
+    const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow!, {
+      properties: ['openFile', 'multiSelections'],
+      filters: [{ name: 'Audio Files', extensions: ['mp3', 'wav', 'ogg', 'm4a', 'flac'] }],
+      title: '选择音频文件'
+    })
+    if (canceled) return []
+    return filePaths.map(fp => ({
+      path: fp,
+      name: path.basename(fp)
+    }))
+  })
+
+  // 选择音频文件夹并扫描
+  ipcMain.handle('scan-audio-folder', async () => {
+    const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow!, {
+      properties: ['openDirectory'],
+      title: '选择音频文件夹'
+    })
+    if (canceled || filePaths.length === 0) return []
+    
+    const folderPath = filePaths[0]
+    const files = fs.readdirSync(folderPath)
+    const audioExtensions = ['.mp3', '.wav', '.ogg', '.m4a', '.flac']
+    
+    return files
+      .filter(f => audioExtensions.includes(path.extname(f).toLowerCase()))
+      .map(f => ({
+        path: path.join(folderPath, f),
+        name: f
+      }))
   })
 
   // 显示 Webview 上下文菜单

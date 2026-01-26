@@ -9,7 +9,9 @@ if (process.contextIsolated) {
       scanPlugins: () => ipcRenderer.invoke('scan-plugins'),
       deletePlugin: (id: string, category: string) => ipcRenderer.invoke('delete-plugin', id, category),
       selectPdfFiles: () => ipcRenderer.invoke('select-pdf-files'),
-      mergePdfs: (filePaths: string[]) => ipcRenderer.invoke('merge-pdfs', filePaths)
+      mergePdfs: (filePaths: string[]) => ipcRenderer.invoke('merge-pdfs', filePaths),
+      selectAudioFiles: () => ipcRenderer.invoke('select-audio-files'),
+      scanAudioFolder: () => ipcRenderer.invoke('scan-audio-folder')
     })
   } catch (error) {
     console.error(error)

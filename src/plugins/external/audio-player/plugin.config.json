@@ -1,0 +1,11 @@
+{
+  "id": "audio-player",
+  "name": "Audio Player",
+  "version": "1.0.0",
+  "description": "A simple audio player plugin for listening to local music.",
+  "author": "GitHub Copilot",
+  "icon": "music",
+  "category": "external",
+  "main": "main.vue",
+  "enabled": true
+}
