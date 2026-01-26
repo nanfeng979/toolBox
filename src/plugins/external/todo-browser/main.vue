@@ -25,6 +25,8 @@ const priorityInput = ref('medium') // New
 const showGroupPopover = ref(false)
 const pendingSelector = ref('')
 const pendingLabel = ref('')
+const isEditing = ref(false)
+const editingTodoId = ref<string | null>(null)
 
 interface TodoItem {
   id: string
@@ -237,6 +239,25 @@ const copyTodoContent = () => {
   closeContextMenu()
 }
 
+const editTodoContent = () => {
+  const todoId = contextMenu.value.todoId
+  if (!todoId) return closeContextMenu()
+  const u = new URL(url.value)
+  const key = u.origin + u.pathname
+  const todos = allTodos.value[key] || []
+  const todo = todos.find(t => t.id === todoId)
+  if (todo) {
+    isEditing.value = true
+    editingTodoId.value = todoId
+    noteInput.value = todo.note
+    groupInput.value = todo.group || '默认组'
+    priorityInput.value = todo.priority || 'medium'
+    pendingLabel.value = '正在编辑已有待办'
+    showNoteDialog.value = true
+  }
+  closeContextMenu()
+}
+
 // Persistence
 const STORAGE_KEY = 'todo-browser-data'
 function loadData() {
@@ -260,6 +281,8 @@ function initiateAddTodo(selector: string, label: string) {
   noteInput.value = ''
   groupInput.value = '' // Reset group input
   priorityInput.value = 'medium' // Reset priority
+  isEditing.value = false
+  editingTodoId.value = null
   showNoteDialog.value = true
 }
 
@@ -267,24 +290,39 @@ function confirmAddTodo() {
   const text = noteInput.value.trim() || '未命名待办'
   const rawGroup = groupInput.value || '默认组'
   const group = rawGroup.split('/').map(s => s.trim()).filter(s => s).join('/') || '默认组'
-  const selector = pendingSelector.value
   
   const u = new URL(url.value)
   const key = u.origin + u.pathname
-  
-  if (!allTodos.value[key]) allTodos.value[key] = []
-  
-  const newTodo: TodoItem = {
-    id: Date.now().toString(),
-    selector,
-    note: text,
-    group: group,
-    priority: priorityInput.value,
-    createdAt: Date.now(),
-    done: false
+
+  if (isEditing.value && editingTodoId.value) {
+    const todos = allTodos.value[key]
+    if (todos) {
+      const todo = todos.find(t => t.id === editingTodoId.value)
+      if (todo) {
+        todo.note = text
+        todo.group = group
+        todo.priority = priorityInput.value
+      }
+    }
+    isEditing.value = false
+    editingTodoId.value = null
+  } else {
+    const selector = pendingSelector.value
+    if (!allTodos.value[key]) allTodos.value[key] = []
+    
+    const newTodo: TodoItem = {
+      id: Date.now().toString(),
+      selector,
+      note: text,
+      group: group,
+      priority: priorityInput.value,
+      createdAt: Date.now(),
+      done: false
+    }
+    
+    allTodos.value[key].push(newTodo)
   }
   
-  allTodos.value[key].push(newTodo)
   saveData()
   renderMarkers()
   
@@ -299,6 +337,8 @@ function confirmAddTodo() {
 function cancelAddTodo() {
   showNoteDialog.value = false
   pendingSelector.value = ''
+  isEditing.value = false
+  editingTodoId.value = null
 }
 
 function removeTodo(id: string) {
@@ -873,7 +913,7 @@ watch(isInspectMode, () => {
         <!-- Note Input Dialog Overlay -->
         <div v-if="showNoteDialog" class="dialog-overlay">
           <div class="dialog-box">
-            <h3>添加todo</h3>
+            <h3>{{ isEditing ? '编辑待办' : '添加todo' }}</h3>
             <p class="dialog-tip">目标:<br>{{ pendingLabel }}</p>
             
             <p class="dialog-tip smaller">分组 (用/分割层级):</p>
@@ -995,6 +1035,7 @@ watch(isInspectMode, () => {
         <div class="ctx-item" @click="closeContextMenu">取消</div>
       </template>
       <template v-else-if="contextMenu.type === 'todo'">
+        <div class="ctx-item" @click="editTodoContent">编辑内容</div>
         <div class="ctx-item" @click="copyTodoContent">复制内容</div>
         <div class="ctx-item" @click="closeContextMenu">取消</div>
       </template>
