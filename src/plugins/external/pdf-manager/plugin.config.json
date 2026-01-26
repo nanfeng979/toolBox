@@ -1,0 +1,8 @@
+{
+  "id": "pdf-manager",
+  "name": "PDF Manager",
+  "version": "1.0.0",
+  "description": "Manage and merge PDF files",
+  "main": "main.vue",
+  "icon": "file-pdf"
+}

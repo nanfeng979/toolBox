@@ -7,7 +7,9 @@ if (process.contextIsolated) {
       ...electronAPI,
       selectPlugin: () => ipcRenderer.invoke('select-plugin'),
       scanPlugins: () => ipcRenderer.invoke('scan-plugins'),
-      deletePlugin: (id: string, category: string) => ipcRenderer.invoke('delete-plugin', id, category)
+      deletePlugin: (id: string, category: string) => ipcRenderer.invoke('delete-plugin', id, category),
+      selectPdfFiles: () => ipcRenderer.invoke('select-pdf-files'),
+      mergePdfs: (filePaths: string[]) => ipcRenderer.invoke('merge-pdfs', filePaths)
     })
   } catch (error) {
     console.error(error)

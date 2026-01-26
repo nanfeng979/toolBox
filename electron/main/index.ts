@@ -1,5 +1,6 @@
 import { app, BrowserWindow, shell, ipcMain, dialog, Menu, MenuItem } from 'electron'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
+import { PDFDocument } from 'pdf-lib'
 import path from 'path'
 import { fileURLToPath } from 'url'
 import fs from 'fs'
@@ -132,6 +133,47 @@ app.whenReady().then(() => {
       return true
     }
     return false
+  })
+
+  // 选择 PDF 文件
+  ipcMain.handle('select-pdf-files', async () => {
+    const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow!, {
+      properties: ['openFile', 'multiSelections'],
+      filters: [{ name: 'PDF Files', extensions: ['pdf'] }],
+      title: '选择 PDF 文件'
+    })
+    if (canceled) return []
+    return filePaths
+  })
+
+  // 合并 PDF
+  ipcMain.handle('merge-pdfs', async (_, filePaths: string[]) => {
+    try {
+      if (!filePaths || filePaths.length === 0) return { success: false, error: 'No files selected' }
+
+      const mergedPdf = await PDFDocument.create()
+      
+      for (const filePath of filePaths) {
+        const fileBytes = fs.readFileSync(filePath)
+        const pdf = await PDFDocument.load(fileBytes)
+        const copiedPages = await mergedPdf.copyPages(pdf, pdf.getPageIndices())
+        copiedPages.forEach((page) => mergedPdf.addPage(page))
+      }
+
+      const { canceled, filePath } = await dialog.showSaveDialog(mainWindow!, {
+        filters: [{ name: 'PDF Files', extensions: ['pdf'] }],
+        title: '保存合并后的 PDF'
+      })
+
+      if (canceled || !filePath) return { success: false, error: 'Canceled' }
+
+      const pdfBytes = await mergedPdf.save()
+      fs.writeFileSync(filePath, pdfBytes)
+      return { success: true, filePath }
+    } catch (error) {
+      console.error('Merge error:', error)
+      return { success: false, error: String(error) }
+    }
   })
 
   // 显示 Webview 上下文菜单
