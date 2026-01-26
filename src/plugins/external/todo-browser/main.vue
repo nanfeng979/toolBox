@@ -9,6 +9,8 @@ const props = defineProps<{
 
 const url = ref(props.config.settings?.defaultUrl || 'https://cn.vuejs.org/')
 const inputUrl = ref(url.value)
+const urlHistory = ref<string[]>([])
+const showHistoryPopover = ref(false)
 // @ts-ignore
 const webviewRef = ref<any>(null)
 const isLoading = ref(true)
@@ -260,6 +262,8 @@ const editTodoContent = () => {
 
 // Persistence
 const STORAGE_KEY = 'todo-browser-data'
+const HISTORY_KEY = 'todo-browser-history'
+
 function loadData() {
   const raw = localStorage.getItem(STORAGE_KEY)
   if (raw) {
@@ -269,9 +273,42 @@ function loadData() {
       allTodos.value = {}
     }
   }
+
+  const rawHistory = localStorage.getItem(HISTORY_KEY)
+  if (rawHistory) {
+    try {
+      urlHistory.value = JSON.parse(rawHistory)
+    } catch {
+      urlHistory.value = []
+    }
+  }
 }
+
 function saveData() {
   localStorage.setItem(STORAGE_KEY, JSON.stringify(allTodos.value))
+}
+
+function saveHistory() {
+  localStorage.setItem(HISTORY_KEY, JSON.stringify(urlHistory.value))
+}
+
+function addToHistory(newUrl: string) {
+  if (!newUrl) return
+  const history = urlHistory.value.filter(u => u !== newUrl)
+  history.unshift(newUrl)
+  urlHistory.value = history.slice(0, 20) // Keep last 20
+  saveHistory()
+}
+
+function selectHistoryUrl(hUrl: string) {
+  inputUrl.value = hUrl
+  showHistoryPopover.value = false
+  navigate()
+}
+
+function clearHistory() {
+  urlHistory.value = []
+  saveHistory()
 }
 
 // Triggered by click in webview
@@ -366,6 +403,7 @@ function navigate() {
   if (!targetUrl) return
   if (!targetUrl.startsWith('http')) targetUrl = 'https://' + targetUrl
   url.value = targetUrl
+  addToHistory(targetUrl)
   if (webviewRef.value) webviewRef.value.loadURL(targetUrl)
 }
 
@@ -876,7 +914,37 @@ watch(isInspectMode, () => {
         </button>
       </div>
       
-      <input class="url-input" v-model="inputUrl" @keyup.enter="navigate" />
+      <div class="url-input-container">
+        <input class="url-input" v-model="inputUrl" @keyup.enter="navigate" />
+        <el-popover
+          v-model:visible="showHistoryPopover"
+          trigger="click"
+          placement="bottom-end"
+          :width="400"
+          popper-class="dark-popper"
+        >
+          <template #reference>
+            <button class="history-btn" title="历史记录">
+              <svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor"><path d="M8 11L3 6h10l-5 5z"/></svg>
+            </button>
+          </template>
+          <div class="history-list">
+            <div class="history-header">
+              <span>最近输入的地址</span>
+              <span class="clear-history" @click="clearHistory">清空</span>
+            </div>
+            <div v-if="urlHistory.length === 0" class="history-empty">暂无历史记录</div>
+            <div 
+              v-for="hUrl in urlHistory" 
+              :key="hUrl" 
+              class="history-item"
+              @click="selectHistoryUrl(hUrl)"
+            >
+              <span class="history-url">{{ hUrl }}</span>
+            </div>
+          </div>
+        </el-popover>
+      </div>
       
       <div class="tool-grp">
         <button 
@@ -1111,14 +1179,95 @@ watch(isInspectMode, () => {
   gap: 4px;
 }
 
-.url-input {
+.url-input-container {
   flex: 1;
+  display: flex;
+  align-items: center;
   background: var(--vscode-input-background);
-  color: var(--vscode-input-foreground);
   border: 1px solid var(--vscode-input-border);
   border-radius: 4px;
+  overflow: hidden;
+}
+
+.url-input-container:focus-within {
+  border-color: var(--vscode-focusBorder);
+}
+
+.url-input {
+  flex: 1;
+  background: transparent;
+  color: var(--vscode-input-foreground);
+  border: none;
   padding: 4px 8px;
   outline: none;
+  min-width: 0;
+}
+
+.history-btn {
+  background: none;
+  border: none;
+  color: #ffffff;
+  cursor: pointer;
+  padding: 4px 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0.6;
+}
+
+.history-btn:hover {
+  opacity: 1;
+  background: var(--vscode-toolbar-hoverBackground);
+}
+
+.history-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.history-header {
+  padding: 8px 12px;
+  font-size: 11px;
+  font-weight: bold;
+  opacity: 0.7;
+  border-bottom: 1px solid var(--vscode-panel-border);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.clear-history {
+  cursor: pointer;
+  color: var(--vscode-textLink-foreground);
+}
+
+.clear-history:hover {
+  text-decoration: underline;
+}
+
+.history-item {
+  padding: 8px 12px;
+  cursor: pointer;
+  font-size: 12px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.history-item:hover {
+  background: var(--vscode-list-hoverBackground);
+}
+
+.history-url {
+  color: var(--vscode-foreground);
+}
+
+.history-empty {
+  padding: 20px;
+  text-align: center;
+  font-size: 12px;
+  opacity: 0.5;
 }
 
 .nav-grp button, .tool-grp button {
