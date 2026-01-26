@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, onMounted, onUnmounted, computed, nextTick, watch } from 'vue'
-import { ElInput, ElPopover, ElTree, ElButton } from 'element-plus'
+import { ElInput, ElPopover, ElTree, ElButton, ElSelect, ElOption } from 'element-plus'
 import 'element-plus/dist/index.css'
 
 const props = defineProps<{
@@ -21,6 +21,7 @@ const availabilityCheckTimer = ref<number | null>(null)
 const showNoteDialog = ref(false)
 const noteInput = ref('')
 const groupInput = ref('') // New
+const priorityInput = ref('medium') // New
 const showGroupPopover = ref(false)
 const pendingSelector = ref('')
 const pendingLabel = ref('')
@@ -30,6 +31,7 @@ interface TodoItem {
   selector: string
   note: string
   group?: string // New
+  priority?: string // New
   createdAt: number
   done: boolean
   isAvailable?: boolean // Track if element exists in current page
@@ -69,6 +71,14 @@ const handleGroupSelect = (data: any) => {
   groupInput.value = data.value.split('/').join(' / ')
   // Close the popover immediately after selecting an item
   showGroupPopover.value = false
+}
+
+const getPriorityLabel = (p?: string) => {
+  switch(p) {
+    case 'high': return '高'
+    case 'low': return '低'
+    default: return '中'
+  }
 }
 
 // Expanded state for tree
@@ -221,6 +231,7 @@ function initiateAddTodo(selector: string, label: string) {
   pendingLabel.value = label
   noteInput.value = ''
   groupInput.value = '' // Reset group input
+  priorityInput.value = 'medium' // Reset priority
   showNoteDialog.value = true
 }
 
@@ -240,6 +251,7 @@ function confirmAddTodo() {
     selector,
     note: text,
     group: group,
+    priority: priorityInput.value,
     createdAt: Date.now(),
     done: false
   }
@@ -864,6 +876,13 @@ watch(isInspectMode, () => {
               </el-popover>
             </div>
 
+            <p class="dialog-tip smaller">优先级:</p>
+            <el-select v-model="priorityInput" size="small" style="width: 100%; margin-bottom: 8px" popper-class="dark-popper">
+              <el-option label="高" value="high" />
+              <el-option label="中" value="medium" />
+              <el-option label="低" value="low" />
+            </el-select>
+
             <p class="dialog-tip smaller">todo内容:</p>
             <textarea 
               v-model="noteInput" 
@@ -921,8 +940,11 @@ watch(isInspectMode, () => {
                 <div class="todo-inner-row">
                   <input type="checkbox" :checked="item.todo.done" @change="toggleDone(item.todo)" />
                   <div class="todo-content" @click="scrollToElement(item.todo)">
+                    <div class="todo-meta">
+                      <span class="priority-tag" :class="item.todo.priority || 'medium'">{{ getPriorityLabel(item.todo.priority) }}</span>
+                      <span class="todo-time">{{ new Date(item.todo.createdAt).toLocaleString() }}</span>
+                    </div>
                     <div class="todo-note" :class="{ 'unavailable': item.todo.isAvailable === false }">{{ item.todo.note }}</div>
-                    <div class="todo-time">{{ new Date(item.todo.createdAt).toLocaleString() }}</div>
                   </div>
                   <button class="del-btn" @click="removeTodo(item.todo.id)">×</button>
                 </div>
@@ -948,7 +970,7 @@ watch(isInspectMode, () => {
 
 <style>
 /* Unscoped styles for Element Plus Popover */
-.dark-popper.el-popover.el-popper {
+.dark-popper.el-popper {
   background: var(--vscode-sideBar-background) !important;
   border: 1px solid var(--vscode-widget-border) !important;
   color: #ffffff !important;
@@ -958,6 +980,19 @@ watch(isInspectMode, () => {
   background: var(--vscode-sideBar-background) !important;
   border-color: var(--vscode-widget-border) !important;
 }
+/* Select Options styling */
+.dark-popper .el-select-dropdown__item {
+  color: #ffffff !important;
+}
+.dark-popper .el-select-dropdown__item.hover, 
+.dark-popper .el-select-dropdown__item:hover {
+  background-color: var(--vscode-list-hoverBackground) !important;
+}
+.dark-popper .el-select-dropdown__item.selected {
+  color: var(--vscode-list-activeSelectionForeground) !important;
+  background-color: var(--vscode-list-activeSelectionBackground) !important;
+}
+
 .dark-popper .el-tree {
   background: transparent !important;
 }
@@ -1335,5 +1370,32 @@ watch(isInspectMode, () => {
 }
 :deep(.el-input__wrapper.is-focus) {
   box-shadow: 0 0 0 1px var(--vscode-focusBorder) inset !important;
+}
+
+.todo-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 2px;
+}
+
+.priority-tag {
+  font-size: 10px;
+  padding: 1px 4px;
+  border-radius: 3px;
+  color: #fff;
+  font-weight: bold;
+}
+
+.priority-tag.high {
+  background-color: #f56c6c;
+}
+
+.priority-tag.medium {
+  background-color: #e6a23c;
+}
+
+.priority-tag.low {
+  background-color: #67c23a;
 }
 </style>
