@@ -15,6 +15,7 @@ const isLoading = ref(true)
 const isInspectMode = ref(false)
 const showSidebar = ref(true)
 const activeTodoId = ref<string | null>(null)
+const availabilityCheckTimer = ref<number | null>(null)
 
 // Add Note Dialog State
 const showNoteDialog = ref(false)
@@ -31,6 +32,7 @@ interface TodoItem {
   group?: string // New
   createdAt: number
   done: boolean
+  isAvailable?: boolean // Track if element exists in current page
 }
 
 // Map<URL, TodoItem[]>
@@ -295,6 +297,8 @@ function handleDidStopLoading() {
     injectCoreScript()
     // 渲染 Todo
     renderMarkers()
+    // 启动定时检测
+    startAvailabilityCheck()
   }
 }
 
@@ -635,6 +639,69 @@ function renderMarkers() {
   }
 }
 
+async function checkElementExists(selector: string): Promise<boolean> {
+  try {
+    const result = await webviewRef.value?.executeJavaScript(`
+      (function() {
+        try {
+          const el = document.querySelector(${JSON.stringify(selector)});
+          return el !== null;
+        } catch(e) {
+          return false;
+        }
+      })()
+    `)
+    return result === true
+  } catch {
+    return false
+  }
+}
+
+// Batch check all current todos availability
+async function checkAllTodosAvailability() {
+  if (!webviewRef.value || isLoading.value) return
+  
+  const todos = currentTodos.value
+  if (todos.length === 0) return
+  
+  const u = new URL(url.value)
+  const key = u.origin + u.pathname
+  const todoList = allTodos.value[key] || []
+  
+  let hasChanges = false
+  
+  for (const todo of todos) {
+    const exists = await checkElementExists(todo.selector)
+    const targetTodo = todoList.find(t => t.id === todo.id)
+    if (targetTodo && targetTodo.isAvailable !== exists) {
+      targetTodo.isAvailable = exists
+      hasChanges = true
+    }
+  }
+  
+  if (hasChanges) {
+    saveData()
+  }
+}
+
+// Start periodic availability check
+function startAvailabilityCheck() {
+  stopAvailabilityCheck()
+  // Check every 2 seconds
+  availabilityCheckTimer.value = window.setInterval(() => {
+    checkAllTodosAvailability()
+  }, 2000)
+  // Do an immediate check
+  checkAllTodosAvailability()
+}
+
+function stopAvailabilityCheck() {
+  if (availabilityCheckTimer.value !== null) {
+    clearInterval(availabilityCheckTimer.value)
+    availabilityCheckTimer.value = null
+  }
+}
+
 function scrollToElement(todo: any) {
   if (activeTodoId.value === todo.id) {
     activeTodoId.value = null
@@ -701,6 +768,7 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  stopAvailabilityCheck()
   // @ts-ignore
   const ipc = window.electron?.ipcRenderer
   if (ipc) {
@@ -853,7 +921,7 @@ watch(isInspectMode, () => {
                 <div class="todo-inner-row">
                   <input type="checkbox" :checked="item.todo.done" @change="toggleDone(item.todo)" />
                   <div class="todo-content" @click="scrollToElement(item.todo)">
-                    <div class="todo-note">{{ item.todo.note }}</div>
+                    <div class="todo-note" :class="{ 'unavailable': item.todo.isAvailable === false }">{{ item.todo.note }}</div>
                     <div class="todo-time">{{ new Date(item.todo.createdAt).toLocaleString() }}</div>
                   </div>
                   <button class="del-btn" @click="removeTodo(item.todo.id)">×</button>
@@ -1186,6 +1254,10 @@ watch(isInspectMode, () => {
   margin-bottom: 2px;
   white-space: pre-wrap;
   word-break: break-all;
+}
+
+.todo-note.unavailable {
+  color: #808080;
 }
 
 .todo-time {
