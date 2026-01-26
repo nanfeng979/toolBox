@@ -12,12 +12,14 @@ const activeTab = computed(() => {
   return ui.tabs.find(t => t.id === ui.activeTabId) || null
 })
 
-const activePlugin = computed(() => {
-  if (activeTab.value?.type === 'plugin' && activeTab.value.pluginId) {
-    return pluginStore.getPlugin(activeTab.value.pluginId)
-  }
-  return null
+// 获取所有插件类型的标签页
+const pluginTabs = computed(() => {
+  return ui.tabs.filter(t => t.type === 'plugin' && t.pluginId)
 })
+
+function getPlugin(id: string) {
+  return pluginStore.getPlugin(id)
+}
 
 function isPluginEnabled(id: string) {
   const activity = ui.activityBarItems.find(item => item.id === id)
@@ -119,28 +121,36 @@ watch(
         </div>
       </div>
 
-      <!-- 渲染活动插件 -->
-      <div v-else-if="activeTab?.type === 'plugin'" class="editor-content">
-        <component
-          v-if="activePlugin?.component"
-          :is="activePlugin.component"
-          :config="activePlugin.config"
-        />
+      <!-- 渲染活动插件 (改为渲染所有打开的插件Tab并控制显隐) -->
+      <template v-for="tab in pluginTabs" :key="tab.id">
+        <div 
+          v-show="activeTab?.id === tab.id" 
+          class="editor-content"
+          style="height: 100%;"
+        >
+          <template v-if="getPlugin(tab.pluginId!)">
+            <component
+              v-if="getPlugin(tab.pluginId!)?.component"
+              :is="getPlugin(tab.pluginId!)?.component"
+              :config="getPlugin(tab.pluginId!)?.config"
+            />
 
-        <!-- 插件加载错误提示 -->
-        <div v-else-if="activePlugin?.error" class="error-message">
-          <h2>Plugin Error</h2>
-          <p>{{ activePlugin.error }}</p>
-        </div>
+            <!-- 插件加载错误提示 -->
+            <div v-else-if="getPlugin(tab.pluginId!)?.error" class="error-message">
+              <h2>Plugin Error</h2>
+              <p>{{ getPlugin(tab.pluginId!)?.error }}</p>
+            </div>
 
-        <!-- 插件加载中 -->
-        <div v-else-if="activePlugin && !activePlugin.loaded" class="loading-message">
-          <p>Loading plugin...</p>
+            <!-- 插件加载中 -->
+            <div v-else class="loading-message">
+              <p>Loading plugin...</p>
+            </div>
+          </template>
         </div>
-      </div>
+      </template>
 
       <!-- 欢迎消息 (如果没有活动标签) -->
-      <div v-else class="welcome-message">
+      <div v-if="!activeTab" class="welcome-message">
         <h2>欢迎使用 ToolBox</h2>
         <p>从活动栏、侧边栏或搜索打开一个项目开始</p>
       </div>
