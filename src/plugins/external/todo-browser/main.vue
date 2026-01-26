@@ -165,14 +165,27 @@ function toggleGroup(path: string) {
 }
 
 // Context Menu
-const contextMenu = ref({ visible: false, x: 0, y: 0, path: '' })
+const contextMenu = ref({ visible: false, x: 0, y: 0, path: '', todoId: '', type: '' })
 const onGroupContextMenu = (e: MouseEvent, path: string) => {
   e.preventDefault()
   contextMenu.value = {
     visible: true,
     x: e.clientX,
     y: e.clientY,
-    path
+    path,
+    todoId: '',
+    type: 'group'
+  }
+}
+const onTodoContextMenu = (e: MouseEvent, todoId: string) => {
+  e.preventDefault()
+  contextMenu.value = {
+    visible: true,
+    x: e.clientX,
+    y: e.clientY,
+    path: '',
+    todoId,
+    type: 'todo'
   }
 }
 const closeContextMenu = () => {
@@ -181,31 +194,46 @@ const closeContextMenu = () => {
 const deleteGroup = () => {
   const targetPath = contextMenu.value.path
   if (!targetPath) return closeContextMenu()
-    
-  // Check if valid using confirm?
-  // Native confirm is easiest
   if(!confirm(`确定要删除组 "${targetPath}" 及其下所有待办吗?`)) {
     return closeContextMenu()
   }
-
   const u = new URL(url.value)
   const key = u.origin + u.pathname
   const todos = allTodos.value[key] || []
-  
   const newTodos = todos.filter(t => {
     const g = t.group || '默认组'
     return g !== targetPath && !g.startsWith(targetPath + '/')
   })
-  
   allTodos.value[key] = newTodos
-  
   if (activeTodoId.value && !newTodos.find(t => t.id === activeTodoId.value)) {
     activeTodoId.value = null
     webviewRef.value?.executeJavaScript(`window.__setActiveNode(null)`)
   }
-  
   saveData()
   renderMarkers()
+  closeContextMenu()
+}
+const copyTodoContent = () => {
+  const todoId = contextMenu.value.todoId
+  if (!todoId) return closeContextMenu()
+  const u = new URL(url.value)
+  const key = u.origin + u.pathname
+  const todos = allTodos.value[key] || []
+  const todo = todos.find(t => t.id === todoId)
+  if (todo) {
+    const text = todo.note
+    if (navigator.clipboard) {
+      navigator.clipboard.writeText(text)
+    } else {
+      // fallback
+      const textarea = document.createElement('textarea')
+      textarea.value = text
+      document.body.appendChild(textarea)
+      textarea.select()
+      document.execCommand('copy')
+      document.body.removeChild(textarea)
+    }
+  }
   closeContextMenu()
 }
 
@@ -920,7 +948,7 @@ watch(isInspectMode, () => {
             }"
             :style="{ paddingLeft: (item.level * 12 + 8) + 'px' }"
             @click.stop="item.type === 'group' ? toggleGroup(item.path) : null"
-            @contextmenu.prevent="item.type === 'group' ? onGroupContextMenu($event, item.path) : null"
+            @contextmenu.prevent="item.type === 'group' ? onGroupContextMenu($event, item.path) : (item.type === 'todo' ? onTodoContextMenu($event, item.id) : null)"
           >
             <!-- Group Row -->
             <template v-if="item.type === 'group'">
@@ -962,8 +990,14 @@ watch(isInspectMode, () => {
       :style="{ top: contextMenu.y + 'px', left: contextMenu.x + 'px' }"
       @contextmenu.prevent
     >
-      <div class="ctx-item" @click="deleteGroup">删除组</div>
-      <div class="ctx-item" @click="closeContextMenu">取消</div>
+      <template v-if="contextMenu.type === 'group'">
+        <div class="ctx-item" @click="deleteGroup">删除组</div>
+        <div class="ctx-item" @click="closeContextMenu">取消</div>
+      </template>
+      <template v-else-if="contextMenu.type === 'todo'">
+        <div class="ctx-item" @click="copyTodoContent">复制内容</div>
+        <div class="ctx-item" @click="closeContextMenu">取消</div>
+      </template>
     </div>
   </div>
 </template>
