@@ -1,0 +1,10 @@
+{
+  "id": "cmd-tools",
+  "name": "命令工具箱",
+  "version": "1.0.0",
+  "description": "运行系统命令并查看实时输出，支持管理员模式",
+  "main": "main.vue",
+  "icon": "terminal",
+  "category": "external",
+  "enabled": true
+}

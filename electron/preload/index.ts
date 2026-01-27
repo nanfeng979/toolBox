@@ -11,7 +11,19 @@ if (process.contextIsolated) {
       selectPdfFiles: () => ipcRenderer.invoke('select-pdf-files'),
       mergePdfs: (filePaths: string[]) => ipcRenderer.invoke('merge-pdfs', filePaths),
       selectAudioFiles: () => ipcRenderer.invoke('select-audio-files'),
-      scanAudioFolder: () => ipcRenderer.invoke('scan-audio-folder')
+      scanAudioFolder: () => ipcRenderer.invoke('scan-audio-folder'),
+      runCommand: (options: { command: string; asAdmin?: boolean; cwd?: string; env?: Record<string, string> }) => ipcRenderer.invoke('run-command', options),
+      stopCommand: (id: string) => ipcRenderer.invoke('stop-command', id),
+      onCommandOutput: (callback: (payload: any) => void) => {
+        const listener = (_event: any, payload: any) => callback(payload)
+        ipcRenderer.on('command-output', listener)
+        return () => ipcRenderer.removeListener('command-output', listener)
+      },
+      onCommandExit: (callback: (payload: any) => void) => {
+        const listener = (_event: any, payload: any) => callback(payload)
+        ipcRenderer.on('command-exit', listener)
+        return () => ipcRenderer.removeListener('command-exit', listener)
+      }
     })
   } catch (error) {
     console.error(error)

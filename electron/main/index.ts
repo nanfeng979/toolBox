@@ -4,10 +4,92 @@ import { PDFDocument } from 'pdf-lib'
 import path from 'path'
 import { fileURLToPath, pathToFileURL } from 'url'
 import fs from 'fs'
+import { spawn, ChildProcessWithoutNullStreams, ChildProcess } from 'child_process'
+import { randomUUID } from 'crypto'
+import iconv from 'iconv-lite'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
 let mainWindow: BrowserWindow | null = null
+
+type CommandSession = {
+  id: string
+  process?: ChildProcessWithoutNullStreams
+  adminRunner?: ChildProcess
+  adminPid?: number
+  logPath?: string
+  watcher?: fs.FSWatcher
+  logOffset?: number
+  webContentsId: number
+  asAdmin?: boolean
+}
+
+const commandSessions = new Map<string, CommandSession>()
+
+const WINDOWS_OEM_ENCODING = 'cp936' as BufferEncoding
+
+const decodeBuffer = (chunk: Buffer, encoding: BufferEncoding) => iconv.decode(chunk, encoding)
+
+const sendToRenderer = (webContentsId: number, channel: string, payload: any) => {
+  const win = BrowserWindow.fromId(webContentsId)
+  if (win && !win.isDestroyed()) {
+    win.webContents.send(channel, payload)
+  }
+}
+
+const cleanupSession = (id: string) => {
+  const session = commandSessions.get(id)
+  if (!session) return
+
+  try {
+    session.watcher?.close()
+  } catch (err) {
+    console.warn('Failed to close watcher', err)
+  }
+
+  if (session.logPath && fs.existsSync(session.logPath)) {
+    fs.rm(session.logPath, { force: true }, () => {})
+  }
+
+  commandSessions.delete(id)
+}
+
+const tailLogFile = (sessionId: string, logPath: string, webContentsId: number, encoding: BufferEncoding) => {
+  let position = 0
+
+  const readNew = () => {
+    fs.stat(logPath, (err, stats) => {
+      if (err) return
+      if (stats.size > position) {
+        const stream = fs.createReadStream(logPath, { start: position, end: stats.size - 1 })
+        stream.on('data', (chunk) => {
+          const bufferChunk = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+          const text = iconv.decode(bufferChunk, encoding)
+          sendToRenderer(webContentsId, 'command-output', {
+            id: sessionId,
+            data: text,
+          })
+        })
+        stream.on('end', () => {
+          position = stats.size
+        })
+      }
+    })
+  }
+
+  const watcher = fs.watch(logPath, (eventType) => {
+    if (eventType === 'change') {
+      readNew()
+    }
+  })
+
+  // Prime the reader
+  readNew()
+  return watcher
+}
+
+const escapeForPS = (input: string) => input.replace(/'/g, "''")
+
 
 function createWindow(): void {
   mainWindow = new BrowserWindow({
@@ -238,6 +320,150 @@ app.whenReady().then(() => {
         path: path.join(folderPath, f),
         name: f
       }))
+  })
+
+  // 运行终端命令（支持实时输出和管理员模式）
+  ipcMain.handle('run-command', async (event, options: { command: string; asAdmin?: boolean; cwd?: string; env?: Record<string, string> }) => {
+    const { command, asAdmin = false, cwd, env } = options || {}
+    if (!command || !command.trim()) {
+      throw new Error('Command is required')
+    }
+
+    const id = randomUUID()
+    const webContentsId = event.sender.id
+
+    // 非管理员，直接使用 spawn 并实时透传输出
+    if (!asAdmin || process.platform !== 'win32') {
+      const child = spawn(command, {
+        shell: true,
+        windowsHide: true,
+        cwd,
+        env: { ...process.env, ...env },
+      })
+
+      const session: CommandSession = {
+        id,
+        process: child,
+        webContentsId,
+        asAdmin,
+      }
+
+      commandSessions.set(id, session)
+
+      child.stdout.on('data', (data) => {
+        const bufferChunk = Buffer.isBuffer(data) ? data : Buffer.from(data)
+        const text = decodeBuffer(bufferChunk, WINDOWS_OEM_ENCODING)
+        sendToRenderer(webContentsId, 'command-output', { id, data: text })
+      })
+
+      child.stderr.on('data', (data) => {
+        const bufferChunk = Buffer.isBuffer(data) ? data : Buffer.from(data)
+        const text = decodeBuffer(bufferChunk, WINDOWS_OEM_ENCODING)
+        sendToRenderer(webContentsId, 'command-output', { id, data: text })
+      })
+
+      child.on('error', (err) => {
+        sendToRenderer(webContentsId, 'command-output', { id, data: `[error] ${err.message}\n` })
+        sendToRenderer(webContentsId, 'command-exit', { id, code: -1, signal: undefined })
+        cleanupSession(id)
+      })
+
+      child.on('close', (code, signal) => {
+        sendToRenderer(webContentsId, 'command-exit', { id, code, signal })
+        cleanupSession(id)
+      })
+
+      return { id, mode: 'standard' }
+    }
+
+    // Windows 管理员模式：使用 RunAs + Tee-Object 将输出重定向到可监控的日志文件
+    const logPath = path.join(app.getPath('temp'), `cmd-${Date.now()}-${Math.random().toString(16).slice(2)}.log`)
+    fs.writeFileSync(logPath, '')
+    const escapedLog = escapeForPS(logPath)
+    const encoded = Buffer.from(`& { ${command} } 2>&1 | Tee-Object -FilePath '${escapedLog}' -Append`, 'utf16le').toString('base64')
+
+    const launchScript = `
+$args = "-NoProfile -ExecutionPolicy Bypass -EncodedCommand ${encoded}"
+try {
+  $proc = Start-Process -FilePath "powershell.exe" -Verb RunAs -ArgumentList $args -WindowStyle Hidden -PassThru
+  if ($proc) {
+    Write-Output $proc.Id
+    Wait-Process -Id $proc.Id
+  } else {
+    Write-Output 0
+  }
+} catch {
+  Write-Output 0
+}
+    `.trim()
+
+    const runner = spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', launchScript], {
+      windowsHide: true,
+    })
+
+    const session: CommandSession = {
+      id,
+      adminRunner: runner,
+      webContentsId,
+      asAdmin,
+      logPath,
+      logOffset: 0,
+    }
+
+    commandSessions.set(id, session)
+
+    runner.stdout.on('data', (chunk) => {
+      const text = chunk.toString().trim()
+      const maybePid = parseInt(text, 10)
+      if (!Number.isNaN(maybePid)) {
+        session.adminPid = maybePid
+      }
+    })
+
+    runner.stderr.on('data', (chunk) => {
+      sendToRenderer(webContentsId, 'command-output', { id, data: chunk.toString() })
+    })
+
+    // 监控日志文件的新增内容，并推送到渲染进程
+    session.watcher = tailLogFile(id, logPath, webContentsId, 'utf16le')
+
+    runner.on('error', (err) => {
+      sendToRenderer(webContentsId, 'command-output', { id, data: `[admin error] ${err.message}\n` })
+      sendToRenderer(webContentsId, 'command-exit', { id, code: -1, signal: undefined })
+      cleanupSession(id)
+    })
+
+    runner.on('close', (code, signal) => {
+      sendToRenderer(webContentsId, 'command-exit', { id, code, signal, adminPid: session.adminPid })
+      cleanupSession(id)
+    })
+
+    return { id, mode: 'elevated' }
+  })
+
+  ipcMain.handle('stop-command', async (_event, id: string) => {
+    const session = commandSessions.get(id)
+    if (!session) return false
+
+    if (session.process && !session.process.killed) {
+      if (process.platform === 'win32') {
+        spawn('taskkill', ['/PID', String(session.process.pid), '/T', '/F'], { windowsHide: true })
+      } else {
+        session.process.kill('SIGTERM')
+      }
+    }
+
+    if (session.adminPid) {
+      spawn('taskkill', ['/PID', String(session.adminPid), '/T', '/F'], { windowsHide: true })
+    }
+
+    if (session.adminRunner && !session.adminRunner.killed) {
+      session.adminRunner.kill('SIGTERM')
+    }
+
+    sendToRenderer(session.webContentsId, 'command-exit', { id, aborted: true })
+    cleanupSession(id)
+    return true
   })
 
   // 显示 Webview 上下文菜单
