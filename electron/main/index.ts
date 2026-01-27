@@ -388,7 +388,12 @@ try {
   $proc = Start-Process -FilePath "powershell.exe" -Verb RunAs -ArgumentList $args -WindowStyle Hidden -PassThru
   if ($proc) {
     Write-Output $proc.Id
-    Wait-Process -Id $proc.Id
+    # 轮询进程状态而不是使用 Wait-Process（避免权限问题）
+    while ($true) {
+      Start-Sleep -Milliseconds 500
+      $running = Get-Process -Id $proc.Id -ErrorAction SilentlyContinue
+      if (-not $running) { break }
+    }
   } else {
     Write-Output 0
   }
