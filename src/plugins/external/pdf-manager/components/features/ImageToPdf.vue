@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import { ref } from 'vue'
+import { PDFDocument } from 'pdf-lib'
 
 const emit = defineEmits<{
-  (e: 'generate', payload: { images: string[]; outputName: string }): void
+  (e: 'generated', filePath: string): void
 }>()
 
-const files = ref<{ name: string; path: string }[]>([])
+const files = ref<{ name: string; path: string; file: File }[]>([])
 const outputName = ref('images.pdf')
+const isGenerating = ref(false)
 
 const addFiles = (fileList: FileList | null) => {
   if (!fileList) return
@@ -16,7 +18,7 @@ const addFiles = (fileList: FileList | null) => {
     // @ts-ignore
     const path = window.electron?.getPathForFile ? window.electron.getPathForFile(file) : (file as any).path
     if (path && !files.value.find(f => f.path === path)) {
-      files.value.push({ name: file.name, path })
+      files.value.push({ name: file.name, path, file })
     }
   }
 }
@@ -32,9 +34,60 @@ const onDrop = (e: DragEvent) => {
   addFiles(e.dataTransfer?.files ?? null)
 }
 
-const onGenerate = () => {
-  if (!files.value.length) return
-  emit('generate', { images: files.value.map(f => f.path), outputName: outputName.value || 'images.pdf' })
+const onGenerate = async () => {
+  if (!files.value.length || isGenerating.value) return
+  
+  isGenerating.value = true
+  try {
+    const pdfDoc = await PDFDocument.create()
+
+    for (const item of files.value) {
+      const arrayBuffer = await item.file.arrayBuffer()
+      const uint8Array = new Uint8Array(arrayBuffer)
+      
+      let image
+      const ext = item.name.split('.').pop()?.toLowerCase()
+      
+      if (ext === 'png') {
+        image = await pdfDoc.embedPng(uint8Array)
+      } else if (ext === 'jpg' || ext === 'jpeg') {
+        image = await pdfDoc.embedJpg(uint8Array)
+      } else {
+        console.warn(`不支持的图片格式: ${ext}`)
+        continue
+      }
+
+      const page = pdfDoc.addPage([image.width, image.height])
+      page.drawImage(image, {
+        x: 0,
+        y: 0,
+        width: image.width,
+        height: image.height,
+      })
+    }
+
+    const pdfBytes = await pdfDoc.save()
+    const blob = new Blob([pdfBytes], { type: 'application/pdf' })
+    
+    // 使用通用文件保存接口
+    const fileName = outputName.value || 'images.pdf'
+    // @ts-ignore
+    const result = await window.electron.saveFile(blob, fileName, 'pdf')
+    
+    if (result.success && result.filePath) {
+      emit('generated', result.filePath)
+      // 清空列表
+      files.value = []
+      outputName.value = 'images.pdf'
+    } else if (result.error !== 'Canceled') {
+      alert(`保存失败: ${result.error}`)
+    }
+  } catch (err) {
+    console.error(err)
+    alert('生成 PDF 失败')
+  } finally {
+    isGenerating.value = false
+  }
 }
 
 const onRemove = (path: string) => {
@@ -49,7 +102,9 @@ const onRemove = (path: string) => {
         <input type="file" accept="image/*" multiple @change="onInput" />
       </label>
       <input class="text" v-model="outputName" placeholder="输出文件名，如 images.pdf" />
-      <button class="btn primary" :disabled="!files.length" @click="onGenerate">生成 PDF</button>
+      <button class="btn primary" :disabled="!files.length || isGenerating" @click="onGenerate">
+        {{ isGenerating ? '生成中...' : '生成 PDF' }}
+      </button>
     </div>
     <div class="list" v-if="files.length">
       <div v-for="f in files" :key="f.path" class="item">

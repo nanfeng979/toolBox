@@ -10,7 +10,10 @@ if (process.contextIsolated) {
       deletePlugin: (id: string, category: string) => ipcRenderer.invoke('delete-plugin', id, category),
       selectPdfFiles: () => ipcRenderer.invoke('select-pdf-files'),
       mergePdfs: (filePaths: string[]) => ipcRenderer.invoke('merge-pdfs', filePaths),
-      generateImagePdf: (payload: { images: string[]; outputName: string }) => ipcRenderer.invoke('generate-image-pdf', payload),
+      saveFile: async (blob: Blob, fileName: string, fileExt: string) => {
+        const arrayBuffer = await blob.arrayBuffer()
+        return ipcRenderer.invoke('save-file', arrayBuffer, fileName, fileExt)
+      },
       selectAudioFiles: () => ipcRenderer.invoke('select-audio-files'),
       scanAudioFolder: () => ipcRenderer.invoke('scan-audio-folder'),
       runCommand: (options: { command: string; asAdmin?: boolean; cwd?: string; env?: Record<string, string> }) => ipcRenderer.invoke('run-command', options),

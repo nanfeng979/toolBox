@@ -126,22 +126,11 @@ const handleDrop = async (e: DragEvent) => {
   }
 }
 
-const handleImageGenerate = async (payload: { images: string[]; outputName: string }) => {
-  try {
-    // @ts-ignore
-    const result = await window.electron.generateImagePdf(payload)
-    if (result.success && result.filePath) {
-      upsertFile(result.filePath)
-      previewFile(result.filePath)
-      currentView.value = 'viewer'
-      showSidebar.value = true
-    } else if (result.error !== 'Canceled') {
-      alert(`生成失败: ${result.error}`)
-    }
-  } catch (err) {
-    console.error(err)
-    alert('生成图片 PDF 失败')
-  }
+const handleImageGenerated = (filePath: string) => {
+  upsertFile(filePath)
+  previewFile(filePath)
+  currentView.value = 'viewer'
+  showSidebar.value = true
 }
 
 const handleTextGenerate = async (payload: { content: string; outputName: string }) => {
@@ -221,7 +210,7 @@ const handleTextGenerate = async (payload: { content: string; outputName: string
           </template>
 
           <PdfViewerPage v-else-if="currentView === 'viewer'" :src="currentPdfUrl" />
-          <ImageToPdf v-else-if="currentView === 'image-to-pdf'" class="flex-1" @generate="handleImageGenerate" />
+          <ImageToPdf v-else-if="currentView === 'image-to-pdf'" class="flex-1" @generated="handleImageGenerated" />
           <TextToPdf v-else-if="currentView === 'text-to-pdf'" class="flex-1" @generate="handleTextGenerate" />
         </div>
 

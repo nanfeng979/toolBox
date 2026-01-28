@@ -288,50 +288,31 @@ app.whenReady().then(() => {
     }
   })
 
-  // 图片转 PDF
-  ipcMain.handle('generate-image-pdf', async (_, payload: { images: string[]; outputName: string }) => {
+  // 通用文件保存
+  ipcMain.handle('save-file', async (_, arrayBuffer: ArrayBuffer, fileName: string, fileExt: string) => {
     try {
-      const { images, outputName } = payload
-      if (!images || images.length === 0) return { success: false, error: 'No images provided' }
-
-      const pdfDoc = await PDFDocument.create()
-
-      for (const imagePath of images) {
-        const imageBytes = fs.readFileSync(imagePath)
-        let image
-        const ext = path.extname(imagePath).toLowerCase()
-        
-        if (ext === '.png') {
-          image = await pdfDoc.embedPng(imageBytes)
-        } else if (['.jpg', '.jpeg'].includes(ext)) {
-          image = await pdfDoc.embedJpg(imageBytes)
-        } else {
-          console.warn(`Unsupported image format: ${ext}`)
-          continue
-        }
-
-        const page = pdfDoc.addPage([image.width, image.height])
-        page.drawImage(image, {
-          x: 0,
-          y: 0,
-          width: image.width,
-          height: image.height,
-        })
+      const extLower = fileExt.toLowerCase()
+      const fileTypeMap: Record<string, { name: string; extensions: string[] }> = {
+        pdf: { name: 'PDF Files', extensions: ['pdf'] },
+        txt: { name: 'Text Files', extensions: ['txt'] },
+        doc: { name: 'Word Documents', extensions: ['docx', 'doc'] },
+        xls: { name: 'Excel Spreadsheets', extensions: ['xlsx', 'xls'] }
       }
+      const fileType = fileTypeMap[extLower] || { name: 'Files', extensions: [extLower] }
 
       const { canceled, filePath } = await dialog.showSaveDialog(mainWindow!, {
-        defaultPath: outputName,
-        filters: [{ name: 'PDF Files', extensions: ['pdf'] }],
-        title: '保存生成的 PDF'
+        defaultPath: fileName,
+        filters: [fileType, { name: 'All Files', extensions: ['*'] }],
+        title: '保存文件'
       })
 
       if (canceled || !filePath) return { success: false, error: 'Canceled' }
 
-      const pdfBytes = await pdfDoc.save()
-      fs.writeFileSync(filePath, pdfBytes)
+      const buffer = Buffer.from(arrayBuffer)
+      fs.writeFileSync(filePath, buffer)
       return { success: true, filePath }
     } catch (error) {
-      console.error('Generate image PDF error:', error)
+      console.error('Save file error:', error)
       return { success: false, error: String(error) }
     }
   })
