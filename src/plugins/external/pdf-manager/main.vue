@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import PdfSidebar from './components/PdfSidebar.vue'
+import PdfViewer from './components/PdfViewer.vue'
 
 const files = ref<{ path: string; name: string }[]>([])
 const currentPdfUrl = ref<string>('')
@@ -146,12 +147,10 @@ const handleDrop = async (e: DragEvent) => {
         @dragover.prevent
         @drop="handleDrop"
       >
-        <!-- @vue-ignore -->
-        <webview 
+        <PdfViewer 
           v-if="currentPdfUrl" 
           :src="currentPdfUrl" 
-          class="pdf-viewer"
-        ></webview>
+        />
         <div v-else class="placeholder">
           <div class="placeholder-content">
             <div class="icon">📄</div>
@@ -230,12 +229,6 @@ const handleDrop = async (e: DragEvent) => {
   display: flex;
   justify-content: center;
   align-items: center;
-}
-
-.pdf-viewer {
-  width: 100%;
-  height: 100%;
-  border: none;
 }
 
 .placeholder {
