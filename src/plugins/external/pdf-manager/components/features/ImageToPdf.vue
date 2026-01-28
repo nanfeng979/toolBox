@@ -137,6 +137,83 @@ const clearImages = () => {
   files.value = []
 }
 
+// 拖拽重排状态与处理
+const draggingIndex = ref<number | null>(null)
+const insertPosition = ref<{ index: number; side: 'left' | 'right' } | null>(null)
+
+const onDragStartThumb = (e: DragEvent, idx: number) => {
+  draggingIndex.value = idx
+  if (e.dataTransfer) {
+    e.dataTransfer.effectAllowed = 'move'
+    e.dataTransfer.setData('text/plain', String(idx))
+  }
+}
+
+const onDragOverThumb = (e: DragEvent, idx: number) => {
+  e.preventDefault()
+  if (e.dataTransfer) e.dataTransfer.dropEffect = 'move'
+  if (draggingIndex.value == null) return
+  // 根据鼠标在缩略图上的位置判断插入到左边还是右边
+  const target = e.currentTarget as HTMLElement
+  const rect = target.getBoundingClientRect()
+  const mouseX = e.clientX
+  const centerX = rect.left + rect.width / 2
+  let side: 'left' | 'right' = mouseX < centerX ? 'left' : 'right'
+  // 计算插入索引
+  let insertIdx = idx + (side === 'right' ? 1 : 0)
+  // 如果拖到自己的原始位置，不显示插入线
+  if (draggingIndex.value === insertIdx || draggingIndex.value === insertIdx - 1) {
+    insertPosition.value = null
+    return
+  }
+  insertPosition.value = {
+    index: idx,
+    side
+  }
+}
+
+const onDragLeaveThumb = (e: DragEvent, idx: number) => {
+  e.preventDefault()
+  if (insertPosition.value?.index === idx) insertPosition.value = null
+}
+
+const onDropThumb = (e: DragEvent, idx: number) => {
+  e.preventDefault()
+  const from = draggingIndex.value
+  if (from == null || !insertPosition.value) return
+  
+  const { index: targetIdx, side } = insertPosition.value
+  
+  // 计算实际插入位置
+  let insertIdx = targetIdx
+  if (side === 'right') insertIdx++
+  
+  // 如果拖到自己的位置，不做任何操作
+  if (from === insertIdx || from === insertIdx - 1) {
+    draggingIndex.value = null
+    insertPosition.value = null
+    return
+  }
+  
+  const item = files.value[from]
+  const copy = files.value.slice()
+  // 移除源位置
+  copy.splice(from, 1)
+  // 如果源在目标前面，移除后目标索引需要减1
+  if (from < insertIdx) insertIdx--
+  // 插入到新位置
+  copy.splice(insertIdx, 0, item)
+  
+  files.value = copy
+  draggingIndex.value = null
+  insertPosition.value = null
+}
+
+const onDragEndThumb = () => {
+  draggingIndex.value = null
+  insertPosition.value = null
+}
+
 // 右键菜单状态
 const menuVisible = ref(false)
 const menuX = ref(0)
@@ -190,9 +267,21 @@ onUnmounted(() => {
     </div>
     <div class="list" v-if="files.length">
       <div class="grid">
-        <div v-for="(f, idx) in files" :key="f.path" class="thumb">
-            <div class="index">{{ idx + 1 }}</div>
-            <img :src="f.url" :alt="f.name" @contextmenu.prevent="onThumbContextMenu($event, f.path)" />
+        <div v-for="(f, idx) in files" :key="f.path" class="thumb"
+           :draggable="true"
+           :class="{ 
+             'insert-left': insertPosition?.index === idx && insertPosition?.side === 'left',
+             'insert-right': insertPosition?.index === idx && insertPosition?.side === 'right',
+             'dragging': draggingIndex === idx 
+           }"
+           @dragstart="(e) => onDragStartThumb(e, idx)"
+           @dragover="(e) => onDragOverThumb(e, idx)"
+           @dragleave="(e) => onDragLeaveThumb(e, idx)"
+           @drop="(e) => onDropThumb(e, idx)"
+           @dragend="onDragEndThumb"
+        >
+          <div class="index">{{ idx + 1 }}</div>
+          <img :src="f.url" :alt="f.name" @contextmenu.prevent="onThumbContextMenu($event, f.path)" />
           <div class="meta">
             <div class="name" :title="f.path">{{ f.name }}</div>
             <button class="link" @click="onRemove(f.path)">移除</button>
@@ -284,6 +373,26 @@ onUnmounted(() => {
   object-fit: cover;
   border-radius: 4px;
   background: #eee;
+}
+.thumb.dragging {
+  opacity: 0.5;
+}
+.thumb.insert-left::before,
+.thumb.insert-right::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  background: var(--vscode-focusBorder, #007acc);
+  z-index: 10;
+  border-radius: 2px;
+}
+.thumb.insert-left::before {
+  left: -2px;
+}
+.thumb.insert-right::after {
+  right: -2px;
 }
 .thumb .meta {
   width: 100%;
