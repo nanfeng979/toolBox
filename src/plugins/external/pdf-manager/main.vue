@@ -317,9 +317,11 @@ onMounted(() => {
             </div>
           </template>
 
-          <PdfViewerPage v-else-if="currentView === 'viewer'" :src="currentPdfUrl" />
-          <ImageToPdf v-else-if="currentView === 'image-to-pdf'" class="flex-1" @generated="handleImageGenerated" />
-          <TextToPdf v-else-if="currentView === 'text-to-pdf'" class="flex-1" @generate="handleTextGenerate" />
+          <keep-alive>
+            <PdfViewerPage v-if="currentView === 'viewer'" :src="currentPdfUrl" />
+            <ImageToPdf v-else-if="currentView === 'image-to-pdf'" class="flex-1" @generated="handleImageGenerated" />
+            <TextToPdf v-else-if="currentView === 'text-to-pdf'" class="flex-1" @generate="handleTextGenerate" />
+          </keep-alive>
         </div>
 
         <PdfSidebar

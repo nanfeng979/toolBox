@@ -112,9 +112,7 @@ const onGenerate = async () => {
         }
       }
       emit('generated', finalPath)
-      // 清空并释放缩略图 URL
-      files.value.forEach((it) => it.url && URL.revokeObjectURL(it.url))
-      files.value = []
+      // 不自动清空图片，保留在界面上，用户可手动清空
     } else if (result.error !== 'Canceled') {
       alert(`保存失败: ${result.error}`)
     }
@@ -134,6 +132,11 @@ const onRemove = (path: string) => {
   files.value = files.value.filter(f => f.path !== path)
 }
 
+const clearImages = () => {
+  files.value.forEach((it) => it.url && URL.revokeObjectURL(it.url))
+  files.value = []
+}
+
 onUnmounted(() => {
   files.value.forEach((it) => it.url && URL.revokeObjectURL(it.url))
 })
@@ -149,6 +152,7 @@ onUnmounted(() => {
       <button class="btn primary" :disabled="!files.length || isGenerating" @click="onGenerate">
         {{ isGenerating ? '生成中...' : '生成 PDF' }}
       </button>
+      <button class="btn" :disabled="!files.length || isGenerating" @click="clearImages">清空图片</button>
     </div>
     <div class="list" v-if="files.length">
       <div class="grid">
