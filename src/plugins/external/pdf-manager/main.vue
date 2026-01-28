@@ -4,7 +4,7 @@ import PdfSidebar from './components/PdfSidebar.vue'
 
 const files = ref<{ path: string; name: string }[]>([])
 const currentPdfUrl = ref<string>('')
-const showSidebar = ref(true)
+const showSidebar = ref(false)
 
 const addFiles = async () => {
   // @ts-ignore
@@ -55,29 +55,92 @@ const mergeFiles = async (filePaths: string[]) => {
   }
 }
 
-const handleDrop = (e: DragEvent) => {
+const isDragging = ref(false)
+const dragCounter = ref(0)
+
+const handleDragEnter = (e: DragEvent) => {
   e.preventDefault()
-  const path = e.dataTransfer?.getData('text/plain')
-  if (path) {
-    previewFile(path)
+  dragCounter.value += 1
+  isDragging.value = true
+}
+
+const handleDragLeave = (e: DragEvent) => {
+  e.preventDefault()
+  dragCounter.value = Math.max(0, dragCounter.value - 1)
+  if (dragCounter.value === 0) isDragging.value = false
+}
+
+const handleDrop = async (e: DragEvent) => {
+  e.preventDefault()
+  // reset drag state
+  dragCounter.value = 0
+  isDragging.value = false
+  const fileList = e.dataTransfer?.files
+  if (fileList && fileList.length > 0) {
+    for (let i = 0; i < fileList.length; i++) {
+      const file = fileList[i]
+      // 只处理 PDF
+      if (file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')) {
+        // 尝试通过预加载暴露的接口获取真实路径（可能返回 Promise 或 string）
+        // @ts-ignore
+        const maybePath = window.electron?.getPathForFile ? window.electron.getPathForFile(file) : (file as any).path
+        const path = maybePath && typeof maybePath.then === 'function' ? await maybePath : maybePath
+        if (path) {
+          if (!files.value.find(f => f.path === path)) {
+            const name = file.name || (path as string).split(/[\\/]/).pop() || 'unknown.pdf'
+            files.value.push({ path, name })
+            // 打开侧栏以便用户看到新增的文件
+            showSidebar.value = true
+          }
+        }
+      }
+    }
+    return
+  }
+
+  // 如果不是文件列表拖入，尝试读取 text/plain（来自侧栏文件项拖拽）来预览
+  const textPath = e.dataTransfer?.getData('text/plain')
+  if (textPath) {
+    previewFile(textPath)
   }
 }
 </script>
 
 <template>
-  <div class="pdf-manager">
+  <div
+    class="pdf-manager"
+    @dragenter.prevent="handleDragEnter"
+    @dragover.prevent
+    @dragleave.prevent="handleDragLeave"
+    @drop="handleDrop"
+  >
     <div class="toolbar">
       <div class="toolbar-left">
         <span class="title">PDF 管理器</span>
       </div>
       <div class="toolbar-right">
-        <button class="toggle-btn" @click="showSidebar = !showSidebar" :title="showSidebar ? '隐藏侧边栏' : '显示侧边栏'">
-          <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><path d="M1 2h14v12H1V2zm13 11V3h-4v10h4zM2 3v10h8V3H2z"/></svg>
+        <button class="toggle-btn" :class="{ open: showSidebar }" @click="showSidebar = !showSidebar" :title="showSidebar ? '隐藏侧边栏' : '显示侧边栏'" aria-label="Toggle sidebar">
+          <svg v-if="showSidebar" width="20" height="20" viewBox="0 0 20 20" fill="none" xmlns="http://www.w3.org/2000/svg" class="icon-close">
+            <rect x="2" y="2" width="16" height="16" rx="2" fill="rgba(255,255,255,0.06)" />
+            <path d="M6.5 6.5L13.5 13.5M13.5 6.5L6.5 13.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+          <svg v-else width="20" height="20" viewBox="0 0 20 20" fill="none" xmlns="http://www.w3.org/2000/svg" class="icon-open">
+            <rect x="2" y="2" width="16" height="16" rx="2" fill="rgba(255,255,255,0.02)" />
+            <rect x="5" y="6" width="10" height="1.6" rx="0.8" fill="currentColor" />
+            <rect x="5" y="9" width="10" height="1.6" rx="0.8" fill="currentColor" />
+            <rect x="5" y="12" width="10" height="1.6" rx="0.8" fill="currentColor" />
+          </svg>
         </button>
       </div>
     </div>
 
     <div class="main-body">
+      <div v-if="isDragging" class="drag-overlay">
+        <div class="overlay-box">
+          <div class="overlay-icon">📥</div>
+          <div class="overlay-text">松开以将拖入的 PDF 添加到列表</div>
+        </div>
+      </div>
       <div 
         class="preview-area"
         @dragover.prevent
@@ -116,6 +179,7 @@ const handleDrop = (e: DragEvent) => {
   height: 100%;
   background: var(--vscode-editor-background);
   color: var(--vscode-foreground);
+  position: relative;
 }
 
 .toolbar {
@@ -144,6 +208,13 @@ const handleDrop = (e: DragEvent) => {
 }
 .toggle-btn:hover {
   background: var(--vscode-toolbar-hoverBackground);
+}
+.toggle-btn.open {
+  background: var(--vscode-toolbar-activeBackground);
+  color: var(--vscode-sideBarTitle-foreground);
+}
+.toggle-btn.open svg {
+  transform: rotate(90deg);
 }
 
 .main-body {
@@ -177,5 +248,33 @@ const handleDrop = (e: DragEvent) => {
 .placeholder .icon {
   font-size: 48px;
   margin-bottom: 10px;
+}
+
+.drag-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0,0,0,0.55);
+  z-index: 1200;
+}
+.overlay-box {
+  background: rgba(255,255,255,0.06);
+  border: 1px dashed rgba(255,255,255,0.15);
+  color: #fff;
+  padding: 24px 36px;
+  border-radius: 8px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: center;
+}
+.overlay-icon {
+  font-size: 36px;
+}
+.overlay-text {
+  font-size: 16px;
 }
 </style>

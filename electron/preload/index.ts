@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from 'electron'
+import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import { electronAPI } from '@electron-toolkit/preload'
 
 if (process.contextIsolated) {
@@ -23,7 +23,8 @@ if (process.contextIsolated) {
         const listener = (_event: any, payload: any) => callback(payload)
         ipcRenderer.on('command-exit', listener)
         return () => ipcRenderer.removeListener('command-exit', listener)
-      }
+      },
+      getPathForFile: (file: File) => webUtils.getPathForFile(file)
     })
   } catch (error) {
     console.error(error)
