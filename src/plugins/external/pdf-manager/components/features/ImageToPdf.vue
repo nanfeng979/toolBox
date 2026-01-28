@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, onUnmounted } from 'vue'
 
 const STORAGE_DIR = 'src/plugins/external/pdf-manager/files'
 import { PDFDocument } from 'pdf-lib'
@@ -8,8 +8,7 @@ const emit = defineEmits<{
   (e: 'generated', filePath: string): void
 }>()
 
-const files = ref<{ name: string; path: string; file: File }[]>([])
-const outputName = ref('images.pdf')
+const files = ref<{ name: string; path: string; file: File; url?: string }[]>([])
 const isGenerating = ref(false)
 
 const addFiles = (fileList: FileList | null) => {
@@ -20,7 +19,8 @@ const addFiles = (fileList: FileList | null) => {
     // @ts-ignore
     const path = window.electron?.getPathForFile ? window.electron.getPathForFile(file) : (file as any).path
     if (path && !files.value.find(f => f.path === path)) {
-      files.value.push({ name: file.name, path, file })
+      const url = URL.createObjectURL(file)
+      files.value.push({ name: file.name, path, file, url })
     }
   }
 }
@@ -72,34 +72,49 @@ const onGenerate = async () => {
     const blob = new Blob([pdfBytes], { type: 'application/pdf' })
     
     // 使用通用文件保存接口
-    const fileName = outputName.value || 'images.pdf'
+    // 让用户在保存对话框自定义文件名，默认留空
     // @ts-ignore
-    // @ts-ignore
-    const result = await window.electron.saveFile(blob, fileName, 'pdf')
+    const result = await window.electron.saveFile(blob, '', 'pdf')
 
     if (result.success && result.filePath) {
       const normalized = result.filePath.replace(/\\/g, '/').toLowerCase()
       const storageSegment = STORAGE_DIR.replace(/\\/g, '/').toLowerCase()
 
-      if (normalized.includes(storageSegment)) {
-        emit('generated', result.filePath)
-      } else {
+      let finalPath = result.filePath
+      let preferredName = ''
+      if (!normalized.includes(storageSegment)) {
+        // 检查目标目录下是否有重名
+        // @ts-ignore
+        const listResult = await window.electron.listFiles(STORAGE_DIR, ['.pdf'])
+        const baseName = result.filePath.split(/[\\/]/).pop() || 'output.pdf'
+        let name = baseName.replace(/\.pdf$/i, '')
+        let ext = '.pdf'
+        let exists = false
+        if (listResult?.success && Array.isArray(listResult.files)) {
+          exists = listResult.files.some(f => f.name.toLowerCase() === baseName.toLowerCase())
+        }
+        if (exists) {
+          const now = new Date()
+          const pad = (n: number) => n.toString().padStart(2, '0')
+          const ymdhms = `${now.getFullYear()}${pad(now.getMonth()+1)}${pad(now.getDate())}${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`
+          preferredName = `${name}_${ymdhms}_${now.getTime()}${ext}`
+        } else {
+          preferredName = baseName
+        }
         // @ts-ignore
         const copied = await window.electron.copyFileToDir({
           sourcePath: result.filePath,
           targetDir: STORAGE_DIR,
-          preferredName: fileName
+          preferredName
         })
-
         if (copied?.success && copied.filePath) {
-          emit('generated', copied.filePath)
-        } else {
-          emit('generated', result.filePath)
+          finalPath = copied.filePath
         }
       }
-      // 清空列表
+      emit('generated', finalPath)
+      // 清空并释放缩略图 URL
+      files.value.forEach((it) => it.url && URL.revokeObjectURL(it.url))
       files.value = []
-      outputName.value = 'images.pdf'
     } else if (result.error !== 'Canceled') {
       alert(`保存失败: ${result.error}`)
     }
@@ -112,8 +127,16 @@ const onGenerate = async () => {
 }
 
 const onRemove = (path: string) => {
+  const item = files.value.find(f => f.path === path)
+  if (item && item.url) {
+    URL.revokeObjectURL(item.url)
+  }
   files.value = files.value.filter(f => f.path !== path)
 }
+
+onUnmounted(() => {
+  files.value.forEach((it) => it.url && URL.revokeObjectURL(it.url))
+})
 </script>
 
 <template>
@@ -122,15 +145,21 @@ const onRemove = (path: string) => {
       <label class="btn">选择图片
         <input type="file" accept="image/*" multiple @change="onInput" />
       </label>
-      <input class="text" v-model="outputName" placeholder="输出文件名，如 images.pdf" />
+      <!-- 移除 outputName 输入框 -->
       <button class="btn primary" :disabled="!files.length || isGenerating" @click="onGenerate">
         {{ isGenerating ? '生成中...' : '生成 PDF' }}
       </button>
     </div>
     <div class="list" v-if="files.length">
-      <div v-for="f in files" :key="f.path" class="item">
-        <span class="name" :title="f.path">{{ f.name }}</span>
-        <button class="link" @click="onRemove(f.path)">移除</button>
+      <div class="grid">
+        <div v-for="(f, idx) in files" :key="f.path" class="thumb">
+          <div class="index">{{ idx + 1 }}</div>
+          <img :src="f.url" :alt="f.name" />
+          <div class="meta">
+            <div class="name" :title="f.path">{{ f.name }}</div>
+            <button class="link" @click="onRemove(f.path)">移除</button>
+          </div>
+        </div>
       </div>
     </div>
     <div v-else class="placeholder">拖拽或选择图片，点击生成 PDF</div>
@@ -193,19 +222,54 @@ const onRemove = (path: string) => {
   max-height: 260px;
   overflow: auto;
 }
-.item {
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+  gap: 8px;
+}
+.thumb {
+  background: rgba(0,0,0,0.04);
+  border: 1px solid var(--vscode-panel-border);
+  border-radius: 6px;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-items: center;
+}
+.thumb img {
+  width: 100%;
+  height: 88px;
+  object-fit: cover;
+  border-radius: 4px;
+  background: #eee;
+}
+.thumb .meta {
+  width: 100%;
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 4px 0;
 }
-.name {
+.thumb .name {
   flex: 1;
+  font-size: 12px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   margin-right: 8px;
 }
+.index {
+  position: absolute;
+  margin-top: -6px;
+  margin-left: -6px;
+  background: var(--vscode-badge-background);
+  color: var(--vscode-badge-foreground);
+  border-radius: 999px;
+  padding: 2px 6px;
+  font-size: 11px;
+  font-weight: 600;
+}
+.thumb { position: relative; }
 .link {
   background: none;
   border: none;

@@ -131,16 +131,49 @@ const mergeFiles = async (filePaths: string[]) => {
 const isDragging = ref(false)
 const dragCounter = ref(0)
 
+const checkIsPdfDrag = (e: DragEvent): boolean => {
+  if (!e.dataTransfer) return false
+  
+  // Check dataTransfer.items for file types
+  if (e.dataTransfer.items && e.dataTransfer.items.length > 0) {
+    for (let i = 0; i < e.dataTransfer.items.length; i++) {
+      const item = e.dataTransfer.items[i]
+      if (item.kind === 'file') {
+        const type = item.type
+        if (type === 'application/pdf') {
+          return true
+        }
+      }
+    }
+  }
+  
+  // Fallback: check dataTransfer.types
+  if (e.dataTransfer.types && e.dataTransfer.types.includes('Files')) {
+    // We can't determine file type at this point, assume it might be PDF
+    // This will be refined in handleDrop
+    return true
+  }
+  
+  return false
+}
+
 const handleDragEnter = (e: DragEvent) => {
   e.preventDefault()
   dragCounter.value += 1
-  isDragging.value = true
+  
+  // Only show overlay for PDF files or when we can't determine type yet
+  // Don't show overlay for image-to-pdf view (let component handle it)
+  if (currentView.value !== 'image-to-pdf' && checkIsPdfDrag(e)) {
+    isDragging.value = true
+  }
 }
 
 const handleDragLeave = (e: DragEvent) => {
   e.preventDefault()
   dragCounter.value = Math.max(0, dragCounter.value - 1)
-  if (dragCounter.value === 0) isDragging.value = false
+  if (dragCounter.value === 0) {
+    isDragging.value = false
+  }
 }
 
 const handleDrop = async (e: DragEvent) => {
@@ -148,8 +181,21 @@ const handleDrop = async (e: DragEvent) => {
   // reset drag state
   dragCounter.value = 0
   isDragging.value = false
+  
   const fileList = e.dataTransfer?.files
   if (fileList && fileList.length > 0) {
+    // Check if files are images and we're in image-to-pdf view
+    const hasImages = Array.from(fileList).some(f => 
+      f.type.startsWith('image/') || 
+      /\.(png|jpe?g)$/i.test(f.name)
+    )
+    
+    if (hasImages && currentView.value === 'image-to-pdf') {
+      // Let ImageToPdf component handle the drop
+      return
+    }
+    
+    // Handle PDF files
     const importedPaths: string[] = []
     for (let i = 0; i < fileList.length; i++) {
       const file = fileList[i]
