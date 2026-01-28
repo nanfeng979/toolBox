@@ -14,6 +14,9 @@ if (process.contextIsolated) {
         const arrayBuffer = await blob.arrayBuffer()
         return ipcRenderer.invoke('save-file', arrayBuffer, fileName, fileExt)
       },
+      listFiles: (relativeDir: string, extensions?: string[]) => ipcRenderer.invoke('list-files', relativeDir, extensions),
+      copyFileToDir: (payload: { sourcePath: string; targetDir: string; preferredName?: string; overwrite?: boolean }) => ipcRenderer.invoke('copy-file-to-dir', payload),
+      deleteFile: (relativeFilePath: string) => ipcRenderer.invoke('delete-file', relativeFilePath),
       selectAudioFiles: () => ipcRenderer.invoke('select-audio-files'),
       scanAudioFolder: () => ipcRenderer.invoke('scan-audio-folder'),
       runCommand: (options: { command: string; asAdmin?: boolean; cwd?: string; env?: Record<string, string> }) => ipcRenderer.invoke('run-command', options),

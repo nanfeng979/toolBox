@@ -30,6 +30,24 @@ const WINDOWS_OEM_ENCODING = 'cp936' as BufferEncoding
 
 const decodeBuffer = (chunk: Buffer, encoding: BufferEncoding) => iconv.decode(chunk, encoding)
 
+const getAppBasePath = () => app.getAppPath()
+
+const resolveRelativeAppPath = (relativePath: string) => {
+  const basePath = getAppBasePath()
+  const target = path.resolve(basePath, relativePath)
+  const relative = path.relative(basePath, target)
+  if (relative.startsWith('..') || path.isAbsolute(relative)) {
+    throw new Error('Attempted to access path outside application directory')
+  }
+  return target
+}
+
+const ensureDirectory = (dirPath: string) => {
+  if (!fs.existsSync(dirPath)) {
+    fs.mkdirSync(dirPath, { recursive: true })
+  }
+}
+
 const sendToRenderer = (webContentsId: number, channel: string, payload: any) => {
   const win = BrowserWindow.fromId(webContentsId)
   if (win && !win.isDestroyed()) {
@@ -313,6 +331,95 @@ app.whenReady().then(() => {
       return { success: true, filePath }
     } catch (error) {
       console.error('Save file error:', error)
+      return { success: false, error: String(error) }
+    }
+  })
+
+  // 列出指定目录文件
+  ipcMain.handle('list-files', async (_, relativeDir: string, extensions?: string[]) => {
+    try {
+      const targetDir = resolveRelativeAppPath(relativeDir)
+      ensureDirectory(targetDir)
+      const extFilter = extensions?.map((ext) => ext.toLowerCase())
+
+      const entries = fs.readdirSync(targetDir, { withFileTypes: true })
+        .filter((entry) => entry.isFile())
+        .filter((entry) => {
+          if (!extFilter || extFilter.length === 0) return true
+          const ext = path.extname(entry.name).toLowerCase()
+          return extFilter.includes(ext)
+        })
+        .map((entry) => {
+          const fullPath = path.join(targetDir, entry.name)
+          const stats = fs.statSync(fullPath)
+          return {
+            name: entry.name,
+            path: fullPath,
+            relativePath: path.relative(getAppBasePath(), fullPath),
+            size: stats.size,
+            modifiedAt: stats.mtimeMs
+          }
+        })
+
+      return { success: true, files: entries }
+    } catch (error) {
+      console.error('List files error:', error)
+      return { success: false, error: String(error) }
+    }
+  })
+
+  // 拷贝文件到指定目录
+  ipcMain.handle('copy-file-to-dir', async (_, payload: { sourcePath: string; targetDir: string; preferredName?: string; overwrite?: boolean }) => {
+    try {
+      const { sourcePath, targetDir, preferredName, overwrite = false } = payload || {}
+      if (!sourcePath || !fs.existsSync(sourcePath)) {
+        throw new Error('Source file not found')
+      }
+
+      const destinationDir = resolveRelativeAppPath(targetDir)
+      ensureDirectory(destinationDir)
+
+      const originalName = preferredName || path.basename(sourcePath)
+      const ext = path.extname(originalName)
+      const nameWithoutExt = path.basename(originalName, ext)
+
+      let finalName = originalName
+      let destinationPath = path.join(destinationDir, finalName)
+
+      if (!overwrite) {
+        let counter = 1
+        while (fs.existsSync(destinationPath)) {
+          finalName = `${nameWithoutExt}_${Date.now()}_${counter}${ext}`
+          destinationPath = path.join(destinationDir, finalName)
+          counter += 1
+        }
+      }
+
+      fs.copyFileSync(sourcePath, destinationPath)
+
+      return {
+        success: true,
+        filePath: destinationPath,
+        fileName: path.basename(destinationPath),
+        relativePath: path.relative(getAppBasePath(), destinationPath)
+      }
+    } catch (error) {
+      console.error('Copy file error:', error)
+      return { success: false, error: String(error) }
+    }
+  })
+
+  // 删除指定文件
+  ipcMain.handle('delete-file', async (_, relativeFilePath: string) => {
+    try {
+      if (!relativeFilePath) throw new Error('File path required')
+      const absolutePath = resolveRelativeAppPath(relativeFilePath)
+      if (fs.existsSync(absolutePath)) {
+        fs.rmSync(absolutePath)
+      }
+      return { success: true }
+    } catch (error) {
+      console.error('Delete file error:', error)
       return { success: false, error: String(error) }
     }
   })

@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue'
+
+const STORAGE_DIR = 'src/plugins/external/pdf-manager/files'
 import { PDFDocument } from 'pdf-lib'
 
 const emit = defineEmits<{
@@ -72,10 +74,29 @@ const onGenerate = async () => {
     // 使用通用文件保存接口
     const fileName = outputName.value || 'images.pdf'
     // @ts-ignore
+    // @ts-ignore
     const result = await window.electron.saveFile(blob, fileName, 'pdf')
-    
+
     if (result.success && result.filePath) {
-      emit('generated', result.filePath)
+      const normalized = result.filePath.replace(/\\/g, '/').toLowerCase()
+      const storageSegment = STORAGE_DIR.replace(/\\/g, '/').toLowerCase()
+
+      if (normalized.includes(storageSegment)) {
+        emit('generated', result.filePath)
+      } else {
+        // @ts-ignore
+        const copied = await window.electron.copyFileToDir({
+          sourcePath: result.filePath,
+          targetDir: STORAGE_DIR,
+          preferredName: fileName
+        })
+
+        if (copied?.success && copied.filePath) {
+          emit('generated', copied.filePath)
+        } else {
+          emit('generated', result.filePath)
+        }
+      }
       // 清空列表
       files.value = []
       outputName.value = 'images.pdf'

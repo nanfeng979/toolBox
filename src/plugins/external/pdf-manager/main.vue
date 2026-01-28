@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { onMounted, ref } from 'vue'
 import PdfSidebar from './components/PdfSidebar.vue'
 import FeatureNav from './components/FeatureNav.vue'
 import PdfViewerPage from './components/features/PdfViewerPage.vue'
@@ -7,7 +7,11 @@ import ImageToPdf from './components/features/ImageToPdf.vue'
 import TextToPdf from './components/features/TextToPdf.vue'
 import PdfViewer from './components/PdfViewer.vue'
 
-const files = ref<{ path: string; name: string }[]>([])
+type ManagedFile = { path: string; name: string; relativePath: string; modifiedAt?: number }
+
+const STORAGE_DIR = 'src/plugins/external/pdf-manager/files'
+
+const files = ref<ManagedFile[]>([])
 const currentPdfUrl = ref<string>('')
 const showSidebar = ref(true)
 const currentView = ref<'manage' | 'viewer' | 'image-to-pdf' | 'text-to-pdf'>('manage')
@@ -19,38 +23,86 @@ const features = [
   { id: 'viewer', label: '查看 PDF' }
 ] as const
 
+const normalizePath = (pathStr: string) => pathStr.replace(/\\/g, '/')
+
+const toFileUrl = (absolutePath: string) => `file:///${normalizePath(absolutePath)}`
+
+const refreshFiles = async () => {
+  try {
+    // @ts-ignore
+    const result = await window.electron.listFiles(STORAGE_DIR, ['.pdf'])
+    if (result?.success && Array.isArray(result.files)) {
+      files.value = result.files
+        .map((f: any) => ({
+          path: f.path,
+          name: f.name,
+          relativePath: f.relativePath,
+          modifiedAt: f.modifiedAt
+        }))
+        .sort((a, b) => (b.modifiedAt ?? 0) - (a.modifiedAt ?? 0))
+    }
+  } catch (err) {
+    console.error('Failed to refresh PDF list', err)
+  }
+}
+
+const copyFileIntoStorage = async (absolutePath: string) => {
+  try {
+    // @ts-ignore
+    const result = await window.electron.copyFileToDir({
+      sourcePath: absolutePath,
+      targetDir: STORAGE_DIR
+    })
+    if (result?.success && result.filePath) {
+      return result.filePath as string
+    }
+    if (result?.error && result.error !== 'Canceled') {
+      alert(`保存文件失败: ${result.error}`)
+    }
+  } catch (err) {
+    console.error('Copy file failed', err)
+    alert('保存文件失败')
+  }
+  return null
+}
+
 const addFiles = async () => {
   // @ts-ignore
   const paths = await window.electron.selectPdfFiles()
   if (paths && paths.length) {
-    paths.forEach((p: string) => {
-      // Avoid duplicates
-      if (!files.value.find(f => f.path === p)) {
-        // Simple name extraction
-        const name = p.split(/[\\/]/).pop() || 'unknown.pdf'
-        files.value.push({ path: p, name })
-      }
-    })
+    const imported: string[] = []
+    for (const originalPath of paths) {
+      const storedPath = await copyFileIntoStorage(originalPath)
+      if (storedPath) imported.push(storedPath)
+    }
+    if (imported.length > 0) {
+      await refreshFiles()
+      previewFile(imported[imported.length - 1])
+      showSidebar.value = true
+    }
   }
 }
 
-const removeFile = (path: string) => {
-  files.value = files.value.filter(f => f.path !== path)
-  if (currentPdfUrl.value === `file://${path}`) {
-    currentPdfUrl.value = ''
+const removeFile = async (file: ManagedFile) => {
+  try {
+    // @ts-ignore
+    const result = await window.electron.deleteFile(file.relativePath)
+    if (result?.success) {
+      files.value = files.value.filter((f) => f.relativePath !== file.relativePath)
+      if (currentPdfUrl.value === toFileUrl(file.path)) {
+        currentPdfUrl.value = ''
+      }
+    } else if (result?.error && result.error !== 'Canceled') {
+      alert(`删除失败: ${result.error}`)
+    }
+  } catch (err) {
+    console.error('Delete file failed', err)
+    alert('删除文件失败')
   }
 }
 
 const previewFile = (path: string) => {
-  const normalizedPath = path.replace(/\\/g, '/')
-  currentPdfUrl.value = `file:///${normalizedPath}`
-}
-
-const upsertFile = (path: string) => {
-  const name = path.split(/[\\/]/).pop() || 'unknown.pdf'
-  if (!files.value.find(f => f.path === path)) {
-    files.value.push({ path, name })
-  }
+  currentPdfUrl.value = toFileUrl(path)
 }
 
 const openFileView = (path: string) => {
@@ -63,14 +115,11 @@ const mergeFiles = async (filePaths: string[]) => {
   // @ts-ignore
   const result = await window.electron.mergePdfs(filePaths)
   if (result.success) {
-    // Add the merged file to the list
-    const path = result.filePath
-    const name = path.split(/[\\/]/).pop() || 'merged.pdf'
-    if (!files.value.find(f => f.path === path)) {
-      files.value.push({ path, name })
+    if (result.filePath) {
+      const storedPath = await copyFileIntoStorage(result.filePath)
+      await refreshFiles()
+      previewFile(storedPath || result.filePath)
     }
-    // Preview it?
-    previewFile(path)
     alert('合并成功!')
   } else {
     if (result.error !== 'Canceled') {
@@ -101,20 +150,26 @@ const handleDrop = async (e: DragEvent) => {
   isDragging.value = false
   const fileList = e.dataTransfer?.files
   if (fileList && fileList.length > 0) {
+    const importedPaths: string[] = []
     for (let i = 0; i < fileList.length; i++) {
       const file = fileList[i]
-      // 只处理 PDF
       if (file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')) {
-        // 尝试通过预加载暴露的接口获取真实路径（可能返回 Promise 或 string）
         // @ts-ignore
         const maybePath = window.electron?.getPathForFile ? window.electron.getPathForFile(file) : (file as any).path
-        const path = maybePath && typeof maybePath.then === 'function' ? await maybePath : maybePath
-        if (path) {
-          upsertFile(path)
-          showSidebar.value = true
-          currentView.value = 'manage'
+        const absolutePath = maybePath && typeof maybePath.then === 'function' ? await maybePath : maybePath
+        if (absolutePath) {
+          const storedPath = await copyFileIntoStorage(absolutePath)
+          if (storedPath) {
+            importedPaths.push(storedPath)
+          }
         }
       }
+    }
+    if (importedPaths.length > 0) {
+      await refreshFiles()
+      showSidebar.value = true
+      currentView.value = 'manage'
+      previewFile(importedPaths[importedPaths.length - 1])
     }
     return
   }
@@ -127,10 +182,11 @@ const handleDrop = async (e: DragEvent) => {
 }
 
 const handleImageGenerated = (filePath: string) => {
-  upsertFile(filePath)
-  previewFile(filePath)
-  currentView.value = 'viewer'
-  showSidebar.value = true
+  refreshFiles().then(() => {
+    previewFile(filePath)
+    currentView.value = 'viewer'
+    showSidebar.value = true
+  })
 }
 
 const handleTextGenerate = async (payload: { content: string; outputName: string }) => {
@@ -139,8 +195,10 @@ const handleTextGenerate = async (payload: { content: string; outputName: string
     const result = await window.electron?.generateTextPdf?.(payload)
     const path = result?.filePath || result || ''
     if (path) {
-      upsertFile(path)
-      previewFile(path)
+      const storedPath = await copyFileIntoStorage(path)
+      const previewTarget = storedPath || path
+      await refreshFiles()
+      previewFile(previewTarget)
       currentView.value = 'viewer'
       showSidebar.value = true
     } else {
@@ -151,6 +209,10 @@ const handleTextGenerate = async (payload: { content: string; outputName: string
     alert('生成文字 PDF 失败')
   }
 }
+
+onMounted(() => {
+  refreshFiles()
+})
 </script>
 
 <template>

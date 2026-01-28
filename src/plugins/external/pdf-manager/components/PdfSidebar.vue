@@ -1,19 +1,31 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, watch } from 'vue'
 
-defineProps<{
-  files: { path: string; name: string }[]
+const props = defineProps<{
+  files: { path: string; name: string; relativePath: string }[]
 }>()
 
 const emit = defineEmits<{
   (e: 'add-files'): void
   (e: 'merge-files', files: string[]): void
   (e: 'preview-file', path: string): void
-  (e: 'remove-file', path: string): void
+  (e: 'remove-file', file: { path: string; name: string; relativePath: string }): void
   (e: 'open-file', path: string): void
 }>()
 
 const selectedFiles = ref<Set<string>>(new Set())
+
+watch(
+  () => props.files.map((f) => f.path),
+  (paths) => {
+    const valid = new Set(paths)
+    selectedFiles.value.forEach((path) => {
+      if (!valid.has(path)) {
+        selectedFiles.value.delete(path)
+      }
+    })
+  }
+)
 
 const toggleSelection = (path: string) => {
   if (selectedFiles.value.has(path)) {
@@ -32,6 +44,13 @@ const handleDragStart = (e: DragEvent, path: string) => {
 
 const onMerge = () => {
   emit('merge-files', Array.from(selectedFiles.value))
+}
+
+const confirmRemove = (file: { path: string; name: string; relativePath: string }) => {
+  const ok = confirm(`确认删除 "${file.name}" 吗？此操作不可撤销。`)
+  if (ok) {
+    emit('remove-file', file)
+  }
 }
 </script>
 
@@ -66,7 +85,7 @@ const onMerge = () => {
         <div class="file-info">
           <span class="file-name" :title="file.path">{{ file.name }}</span>
         </div>
-        <button class="remove-btn" @click.stop="$emit('remove-file', file.path)">×</button>
+        <button class="remove-btn" @click.stop="confirmRemove(file)">×</button>
       </div>
     </div>
   </div>
