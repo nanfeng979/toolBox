@@ -137,6 +137,40 @@ const clearImages = () => {
   files.value = []
 }
 
+// 右键菜单状态
+const menuVisible = ref(false)
+const menuX = ref(0)
+const menuY = ref(0)
+const menuTarget = ref<string | null>(null)
+
+const onThumbContextMenu = (e: MouseEvent, path: string) => {
+  e.preventDefault()
+  menuX.value = e.clientX
+  menuY.value = e.clientY
+  menuTarget.value = path
+  menuVisible.value = true
+}
+
+const hideContextMenu = () => {
+  menuVisible.value = false
+  menuTarget.value = null
+}
+
+const openInSystemViewer = async () => {
+  if (!menuTarget.value) return
+  // @ts-ignore
+  const res = await window.electron.openPath(menuTarget.value)
+  if (res && res.success === false) {
+    alert('无法用系统查看器打开: ' + (res.error || '未知错误'))
+  }
+  hideContextMenu()
+}
+
+window.addEventListener('click', hideContextMenu)
+onUnmounted(() => {
+  window.removeEventListener('click', hideContextMenu)
+})
+
 onUnmounted(() => {
   files.value.forEach((it) => it.url && URL.revokeObjectURL(it.url))
 })
@@ -157,8 +191,8 @@ onUnmounted(() => {
     <div class="list" v-if="files.length">
       <div class="grid">
         <div v-for="(f, idx) in files" :key="f.path" class="thumb">
-          <div class="index">{{ idx + 1 }}</div>
-          <img :src="f.url" :alt="f.name" />
+            <div class="index">{{ idx + 1 }}</div>
+            <img :src="f.url" :alt="f.name" @contextmenu.prevent="onThumbContextMenu($event, f.path)" />
           <div class="meta">
             <div class="name" :title="f.path">{{ f.name }}</div>
             <button class="link" @click="onRemove(f.path)">移除</button>
@@ -167,6 +201,9 @@ onUnmounted(() => {
       </div>
     </div>
     <div v-else class="placeholder">拖拽或选择图片，点击生成 PDF</div>
+  </div>
+  <div v-if="menuVisible" class="ctx-menu" :style="{ left: menuX + 'px', top: menuY + 'px' }">
+    <div class="ctx-item" @click="openInSystemViewer">在系统查看器中打开</div>
   </div>
 </template>
 
@@ -280,6 +317,22 @@ onUnmounted(() => {
   color: var(--vscode-textLink-foreground);
   cursor: pointer;
 }
+.ctx-menu {
+  position: fixed;
+  z-index: 2000;
+  background: var(--vscode-editor-background);
+  border: 1px solid var(--vscode-panel-border);
+  box-shadow: 0 6px 18px rgba(0,0,0,0.2);
+  border-radius: 6px;
+  overflow: hidden;
+}
+.ctx-item {
+  padding: 8px 12px;
+  cursor: pointer;
+  color: var(--vscode-foreground);
+  white-space: nowrap;
+}
+.ctx-item:hover { background: var(--vscode-list-hoverBackground); }
 .placeholder {
   flex: 1;
   display: flex;

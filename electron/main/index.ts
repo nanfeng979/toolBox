@@ -458,6 +458,19 @@ app.whenReady().then(() => {
       }))
   })
 
+  // 在系统中打开指定路径（使用默认关联程序）
+  ipcMain.handle('open-path', async (_, targetPath: string) => {
+    try {
+      if (!targetPath) throw new Error('path required')
+      // shell.openPath 返回空字符串表示成功
+      const res = await shell.openPath(targetPath)
+      return { success: true, result: res }
+    } catch (error) {
+      console.error('Open path error:', error)
+      return { success: false, error: String(error) }
+    }
+  })
+
   // 运行终端命令（支持实时输出和管理员模式）
   ipcMain.handle('run-command', async (event, options: { command: string; asAdmin?: boolean; cwd?: string; env?: Record<string, string> }) => {
     const { command, asAdmin = false, cwd, env } = options || {}

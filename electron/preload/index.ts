@@ -19,6 +19,7 @@ if (process.contextIsolated) {
       deleteFile: (relativeFilePath: string) => ipcRenderer.invoke('delete-file', relativeFilePath),
       selectAudioFiles: () => ipcRenderer.invoke('select-audio-files'),
       scanAudioFolder: () => ipcRenderer.invoke('scan-audio-folder'),
+      openPath: (targetPath: string) => ipcRenderer.invoke('open-path', targetPath),
       runCommand: (options: { command: string; asAdmin?: boolean; cwd?: string; env?: Record<string, string> }) => ipcRenderer.invoke('run-command', options),
       stopCommand: (id: string) => ipcRenderer.invoke('stop-command', id),
       onCommandOutput: (callback: (payload: any) => void) => {
