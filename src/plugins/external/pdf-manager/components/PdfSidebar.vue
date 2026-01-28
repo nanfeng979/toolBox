@@ -10,6 +10,7 @@ const emit = defineEmits<{
   (e: 'merge-files', files: string[]): void
   (e: 'preview-file', path: string): void
   (e: 'remove-file', path: string): void
+  (e: 'open-file', path: string): void
 }>()
 
 const selectedFiles = ref<Set<string>>(new Set())
@@ -55,6 +56,7 @@ const onMerge = () => {
         draggable="true"
         @dragstart="handleDragStart($event, file.path)"
         @click="$emit('preview-file', file.path)"
+        @dblclick="$emit('open-file', file.path)"
       >
         <input 
           type="checkbox" 

@@ -288,6 +288,54 @@ app.whenReady().then(() => {
     }
   })
 
+  // 图片转 PDF
+  ipcMain.handle('generate-image-pdf', async (_, payload: { images: string[]; outputName: string }) => {
+    try {
+      const { images, outputName } = payload
+      if (!images || images.length === 0) return { success: false, error: 'No images provided' }
+
+      const pdfDoc = await PDFDocument.create()
+
+      for (const imagePath of images) {
+        const imageBytes = fs.readFileSync(imagePath)
+        let image
+        const ext = path.extname(imagePath).toLowerCase()
+        
+        if (ext === '.png') {
+          image = await pdfDoc.embedPng(imageBytes)
+        } else if (['.jpg', '.jpeg'].includes(ext)) {
+          image = await pdfDoc.embedJpg(imageBytes)
+        } else {
+          console.warn(`Unsupported image format: ${ext}`)
+          continue
+        }
+
+        const page = pdfDoc.addPage([image.width, image.height])
+        page.drawImage(image, {
+          x: 0,
+          y: 0,
+          width: image.width,
+          height: image.height,
+        })
+      }
+
+      const { canceled, filePath } = await dialog.showSaveDialog(mainWindow!, {
+        defaultPath: outputName,
+        filters: [{ name: 'PDF Files', extensions: ['pdf'] }],
+        title: '保存生成的 PDF'
+      })
+
+      if (canceled || !filePath) return { success: false, error: 'Canceled' }
+
+      const pdfBytes = await pdfDoc.save()
+      fs.writeFileSync(filePath, pdfBytes)
+      return { success: true, filePath }
+    } catch (error) {
+      console.error('Generate image PDF error:', error)
+      return { success: false, error: String(error) }
+    }
+  })
+
   // 选择音频文件
   ipcMain.handle('select-audio-files', async () => {
     const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow!, {

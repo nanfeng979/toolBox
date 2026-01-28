@@ -1,11 +1,23 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import PdfSidebar from './components/PdfSidebar.vue'
+import FeatureNav from './components/FeatureNav.vue'
+import PdfViewerPage from './components/features/PdfViewerPage.vue'
+import ImageToPdf from './components/features/ImageToPdf.vue'
+import TextToPdf from './components/features/TextToPdf.vue'
 import PdfViewer from './components/PdfViewer.vue'
 
 const files = ref<{ path: string; name: string }[]>([])
 const currentPdfUrl = ref<string>('')
-const showSidebar = ref(false)
+const showSidebar = ref(true)
+const currentView = ref<'manage' | 'viewer' | 'image-to-pdf' | 'text-to-pdf'>('manage')
+
+const features = [
+  { id: 'manage', label: 'PDF 列表' },
+  { id: 'image-to-pdf', label: '图片转 PDF' },
+  { id: 'text-to-pdf', label: '文字转 PDF' },
+  { id: 'viewer', label: '查看 PDF' }
+] as const
 
 const addFiles = async () => {
   // @ts-ignore
@@ -30,9 +42,20 @@ const removeFile = (path: string) => {
 }
 
 const previewFile = (path: string) => {
-  // Convert Windows backslashes to forward slashes and ensure proper protocol
   const normalizedPath = path.replace(/\\/g, '/')
   currentPdfUrl.value = `file:///${normalizedPath}`
+}
+
+const upsertFile = (path: string) => {
+  const name = path.split(/[\\/]/).pop() || 'unknown.pdf'
+  if (!files.value.find(f => f.path === path)) {
+    files.value.push({ path, name })
+  }
+}
+
+const openFileView = (path: string) => {
+  previewFile(path)
+  currentView.value = 'viewer'
 }
 
 const mergeFiles = async (filePaths: string[]) => {
@@ -87,12 +110,9 @@ const handleDrop = async (e: DragEvent) => {
         const maybePath = window.electron?.getPathForFile ? window.electron.getPathForFile(file) : (file as any).path
         const path = maybePath && typeof maybePath.then === 'function' ? await maybePath : maybePath
         if (path) {
-          if (!files.value.find(f => f.path === path)) {
-            const name = file.name || (path as string).split(/[\\/]/).pop() || 'unknown.pdf'
-            files.value.push({ path, name })
-            // 打开侧栏以便用户看到新增的文件
-            showSidebar.value = true
-          }
+          upsertFile(path)
+          showSidebar.value = true
+          currentView.value = 'manage'
         }
       }
     }
@@ -103,6 +123,43 @@ const handleDrop = async (e: DragEvent) => {
   const textPath = e.dataTransfer?.getData('text/plain')
   if (textPath) {
     previewFile(textPath)
+  }
+}
+
+const handleImageGenerate = async (payload: { images: string[]; outputName: string }) => {
+  try {
+    // @ts-ignore
+    const result = await window.electron.generateImagePdf(payload)
+    if (result.success && result.filePath) {
+      upsertFile(result.filePath)
+      previewFile(result.filePath)
+      currentView.value = 'viewer'
+      showSidebar.value = true
+    } else if (result.error !== 'Canceled') {
+      alert(`生成失败: ${result.error}`)
+    }
+  } catch (err) {
+    console.error(err)
+    alert('生成图片 PDF 失败')
+  }
+}
+
+const handleTextGenerate = async (payload: { content: string; outputName: string }) => {
+  try {
+    // @ts-ignore optional IPC
+    const result = await window.electron?.generateTextPdf?.(payload)
+    const path = result?.filePath || result || ''
+    if (path) {
+      upsertFile(path)
+      previewFile(path)
+      currentView.value = 'viewer'
+      showSidebar.value = true
+    } else {
+      alert('生成失败或未返回文件路径')
+    }
+  } catch (err) {
+    console.error(err)
+    alert('生成文字 PDF 失败')
   }
 }
 </script>
@@ -134,6 +191,7 @@ const handleDrop = async (e: DragEvent) => {
         </button>
       </div>
     </div>
+      <FeatureNav :features="features" :current="currentView" @change="(id) => currentView = id as any" />
 
     <div class="main-body">
       <div v-if="isDragging" class="drag-overlay">
@@ -142,31 +200,40 @@ const handleDrop = async (e: DragEvent) => {
           <div class="overlay-text">松开以将拖入的 PDF 添加到列表</div>
         </div>
       </div>
-      <div 
-        class="preview-area"
-        @dragover.prevent
-        @drop="handleDrop"
-      >
-        <PdfViewer 
-          v-if="currentPdfUrl" 
-          :src="currentPdfUrl" 
-        />
-        <div v-else class="placeholder">
-          <div class="placeholder-content">
-            <div class="icon">📄</div>
-            <div class="text">从右侧列表选择或拖拽 PDF 文件进行预览</div>
-          </div>
-        </div>
-      </div>
+        <div class="content-area">
+          <template v-if="currentView === 'manage'">
+            <div 
+              class="preview-area"
+              @dragover.prevent
+              @drop="handleDrop"
+            >
+              <PdfViewer 
+                v-if="currentPdfUrl" 
+                :src="currentPdfUrl" 
+              />
+              <div v-else class="placeholder">
+                <div class="placeholder-content">
+                  <div class="icon">📄</div>
+                  <div class="text">从右侧列表选择或拖拽 PDF 文件进行预览</div>
+                </div>
+              </div>
+            </div>
+          </template>
 
-      <PdfSidebar
-        v-if="showSidebar"
-        :files="files"
-        @add-files="addFiles"
-        @merge-files="mergeFiles"
-        @preview-file="previewFile"
-        @remove-file="removeFile"
-      />
+          <PdfViewerPage v-else-if="currentView === 'viewer'" :src="currentPdfUrl" />
+          <ImageToPdf v-else-if="currentView === 'image-to-pdf'" class="flex-1" @generate="handleImageGenerate" />
+          <TextToPdf v-else-if="currentView === 'text-to-pdf'" class="flex-1" @generate="handleTextGenerate" />
+        </div>
+
+        <PdfSidebar
+          v-if="showSidebar"
+          :files="files"
+          @add-files="addFiles"
+          @merge-files="mergeFiles"
+          @preview-file="previewFile"
+          @open-file="openFileView"
+          @remove-file="removeFile"
+        />
     </div>
   </div>
 </template>
@@ -220,6 +287,13 @@ const handleDrop = async (e: DragEvent) => {
   flex: 1;
   display: flex;
   overflow: hidden;
+  position: relative;
+}
+
+.content-area {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
 }
 
 .preview-area {
