@@ -1,4 +1,4 @@
-import { app, BrowserWindow, shell, ipcMain, dialog, Menu, MenuItem, protocol, net } from 'electron'
+import { app, BrowserWindow, shell, ipcMain, dialog, Menu, MenuItem, protocol, net, nativeImage } from 'electron'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import { PDFDocument } from 'pdf-lib'
 import path from 'path'
@@ -160,18 +160,36 @@ protocol.registerSchemesAsPrivileged([
 app.whenReady().then(() => {
   // 注册本地文件协议，允许渲染进程访问本地资源
   protocol.handle('local-resource', (request) => {
-    const url = request.url.replace('local-resource://', '')
-    const decodedPath = decodeURIComponent(url)
     try {
-      // 处理 Windows 盘符问题 (例如 /C:/Users...)
+      // 更加健壮的路径提取逻辑
+      const url = new URL(request.url)
+      // 提取路径部分。对于 local-resource://D:/path，hostname 是 D:，pathname 是 /path
+      // 我们直接把协议头去掉，然后处理剩余部分
+      let rawPath = request.url.slice('local-resource://'.length)
+      
+      // 去掉可能的多余斜杠（有些系统会变成 local-resource:///D:/...）
+      while (rawPath.startsWith('/')) {
+        rawPath = rawPath.slice(1)
+      }
+
+      const decodedPath = decodeURIComponent(rawPath)
       let filePath = decodedPath
+
+      // 处理 Windows 盘符问题 (如果路径是 D:/path 但 decodedPath 现在是 D:/path，这很好)
+      // 如果 decodedPath 是 /D:/path，我们需要去掉开头的 /
       if (process.platform === 'win32' && !/^[a-zA-Z]:/.test(filePath) && /^\/[a-zA-Z]:/.test(filePath)) {
         filePath = filePath.slice(1)
       }
+
+      if (!fs.existsSync(filePath)) {
+        console.error('File not found for local-resource:', filePath)
+        return new Response('Not Found', { status: 404 })
+      }
+
       return net.fetch(pathToFileURL(filePath).toString())
     } catch (error) {
       console.error('Failed to fetch local resource:', error)
-      return new Response('Not Found', { status: 404 })
+      return new Response('Error', { status: 500 })
     }
   })
 
@@ -409,13 +427,22 @@ app.whenReady().then(() => {
     }
   })
 
-  // 删除指定文件
-  ipcMain.handle('delete-file', async (_, relativeFilePath: string) => {
+  // 删除单个或多个文件
+  ipcMain.handle('delete-file', async (_, payload: string | string[]) => {
     try {
-      if (!relativeFilePath) throw new Error('File path required')
-      const absolutePath = resolveRelativeAppPath(relativeFilePath)
-      if (fs.existsSync(absolutePath)) {
-        fs.rmSync(absolutePath)
+      const paths = Array.isArray(payload) ? payload : [payload]
+      for (const relativePath of paths) {
+        if (!relativePath) continue
+        try {
+          const absolutePath = resolveRelativeAppPath(relativePath)
+          if (fs.existsSync(absolutePath)) {
+            // 使用 force: true 防止文件不存在报错，recursive: true 兼容文件夹
+            // 使用异步 unlink 处理，避免阻塞主循环
+            await fs.promises.rm(absolutePath, { force: true, recursive: true })
+          }
+        } catch (fileErr) {
+          console.error(`Error deleting file ${relativePath}:`, fileErr)
+        }
       }
       return { success: true }
     } catch (error) {
@@ -467,6 +494,50 @@ app.whenReady().then(() => {
       return { success: true, result: res }
     } catch (error) {
       console.error('Open path error:', error)
+      return { success: false, error: String(error) }
+    }
+  })
+
+  // 检查文件是否存在
+  ipcMain.handle('file-exists', async (_, filePath: string) => {
+    try {
+      return fs.existsSync(filePath)
+    } catch {
+      return false
+    }
+  })
+
+  // 生成缩略图并保存到指定目录
+  ipcMain.handle('save-thumbnail', async (_, payload: { sourcePath: string; targetDir: string }) => {
+    try {
+      const { sourcePath, targetDir } = payload
+      if (!sourcePath || !fs.existsSync(sourcePath)) {
+        throw new Error('Source file not found')
+      }
+
+      const destinationDir = resolveRelativeAppPath(targetDir)
+      ensureDirectory(destinationDir)
+
+      const img = nativeImage.createFromPath(sourcePath)
+      if (img.isEmpty()) {
+        throw new Error('Failed to load image')
+      }
+
+      // 缩放，保持比例，宽度设为 240 (缩略图展示够用了)
+      const thumbnail = img.resize({ width: 240, height: 240, quality: 'good' })
+      
+      const fileName = `thumb_${Date.now()}_${path.basename(sourcePath)}.jpg`
+      const destinationPath = path.join(destinationDir, fileName)
+
+      fs.writeFileSync(destinationPath, thumbnail.toJPEG(80))
+
+      return {
+        success: true,
+        thumbPath: destinationPath,
+        relativePath: path.relative(getAppBasePath(), destinationPath)
+      }
+    } catch (error) {
+      console.error('Save thumbnail error:', error)
       return { success: false, error: String(error) }
     }
   })

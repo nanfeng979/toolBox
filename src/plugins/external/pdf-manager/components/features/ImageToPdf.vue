@@ -2,27 +2,110 @@
 import { ref, onUnmounted } from 'vue'
 
 const STORAGE_DIR = 'src/plugins/external/pdf-manager/files'
+const THUMBNAILS_DIR = 'src/plugins/external/pdf-manager/thumbnails'
 import { PDFDocument } from 'pdf-lib'
 
 const emit = defineEmits<{
   (e: 'generated', filePath: string): void
 }>()
 
-const files = ref<{ name: string; path: string; file: File; url?: string }[]>([])
+const files = ref<{ 
+  name: string; 
+  path: string; 
+  file?: File; 
+  url?: string; 
+  thumbPath?: string;
+  thumbRelativePath?: string;
+  missing?: boolean 
+}[]>([])
 const isGenerating = ref(false)
 
-const addFiles = (fileList: FileList | null) => {
+const STORAGE_KEY = 'pdf_manager_image_to_pdf_files'
+
+// 保存到本地存储
+const saveFiles = () => {
+  const data = files.value.map(f => ({
+    name: f.name,
+    path: f.path,
+    thumbPath: f.thumbPath,
+    thumbRelativePath: f.thumbRelativePath
+  }))
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(data))
+}
+
+// 恢复保存的图片
+const restoreFiles = async () => {
+  const saved = localStorage.getItem(STORAGE_KEY)
+  if (!saved) return
+  
+  try {
+    const list = JSON.parse(saved)
+    const restored: typeof files.value = []
+    
+    for (const item of list) {
+      // @ts-ignore
+      const exists = await window.electron.fileExists(item.path)
+      let url = ''
+      let missing = false
+      if (exists) {
+        // 统一使用 forward slashes 并确保 3 个斜杠以兼容各种环境
+        url = `local-resource:///${item.path.replace(/\\/g, '/')}`
+        missing = false
+      } else {
+        missing = true
+        // 原图丢了，尝试用缩略图辅助显示
+        if (item.thumbPath) {
+          // @ts-ignore
+          const thumbExists = await window.electron.fileExists(item.thumbPath)
+          if (thumbExists) {
+            url = `local-resource:///${item.thumbPath.replace(/\\/g, '/')}`
+          }
+        }
+      }
+      restored.push({
+        ...item,
+        url,
+        missing
+      })
+    }
+    files.value = restored
+  } catch (err) {
+    console.error('Failed to restore files:', err)
+  }
+}
+
+restoreFiles()
+
+const addFiles = async (fileList: FileList | null) => {
   if (!fileList) return
+  let changed = false
   for (let i = 0; i < fileList.length; i++) {
     const file = fileList[i]
     if (!file.type.startsWith('image/')) continue
     // @ts-ignore
     const path = window.electron?.getPathForFile ? window.electron.getPathForFile(file) : (file as any).path
     if (path && !files.value.find(f => f.path === path)) {
+      // 生成缩略图并保存到专门文件夹
+      // @ts-ignore
+      const thumbRes = await window.electron.saveThumbnail({
+        sourcePath: path,
+        targetDir: THUMBNAILS_DIR
+      })
+
       const url = URL.createObjectURL(file)
-      files.value.push({ name: file.name, path, file, url })
+      files.value.push({ 
+        name: file.name, 
+        path, 
+        file, 
+        url, 
+        thumbPath: thumbRes?.success ? thumbRes.thumbPath : undefined,
+        thumbRelativePath: thumbRes?.success ? thumbRes.relativePath : undefined,
+        missing: false 
+      })
+      changed = true
     }
   }
+  if (changed) saveFiles()
 }
 
 const onInput = (e: Event) => {
@@ -44,8 +127,23 @@ const onGenerate = async () => {
     const pdfDoc = await PDFDocument.create()
 
     for (const item of files.value) {
-      const arrayBuffer = await item.file.arrayBuffer()
-      const uint8Array = new Uint8Array(arrayBuffer)
+      if (item.missing) continue
+      
+      let uint8Array: Uint8Array
+      if (item.file) {
+        const arrayBuffer = await item.file.arrayBuffer()
+        uint8Array = new Uint8Array(arrayBuffer)
+      } else {
+        // 如果是恢复的图片且没有 File 对象，则直接抓取 local-resource
+        try {
+          const res = await fetch(`local-resource:///${item.path.replace(/\\/g, '/')}`)
+          const arrayBuffer = await res.arrayBuffer()
+          uint8Array = new Uint8Array(arrayBuffer)
+        } catch (err) {
+          console.error(`Failed to load image from path: ${item.path}`, err)
+          continue
+        }
+      }
       
       let image
       const ext = item.name.split('.').pop()?.toLowerCase()
@@ -124,17 +222,57 @@ const onGenerate = async () => {
   }
 }
 
-const onRemove = (path: string) => {
+const onRemove = async (path: string) => {
   const item = files.value.find(f => f.path === path)
-  if (item && item.url) {
-    URL.revokeObjectURL(item.url)
+  if (item) {
+    if (item.url && item.url.startsWith('blob:')) {
+      URL.revokeObjectURL(item.url)
+    }
+    // 删除缩略图文件
+    if (item.thumbRelativePath) {
+      // @ts-ignore
+      await window.electron.deleteFile(item.thumbRelativePath)
+    }
   }
   files.value = files.value.filter(f => f.path !== path)
+  saveFiles()
 }
 
-const clearImages = () => {
-  files.value.forEach((it) => it.url && URL.revokeObjectURL(it.url))
+const clearImages = async () => {
+  if (files.value.length === 0) return
+
+  // 1. 备份并立即清空界面，提升响应速度
+  const itemsToClear = [...files.value]
   files.value = []
+  saveFiles()
+
+  // 2. 清理资源
+  const thumbPathsToDelete: string[] = []
+  
+  for (const it of itemsToClear) {
+    // 释放 Blob URL
+    if (it.url && it.url.startsWith('blob:')) {
+      URL.revokeObjectURL(it.url)
+    }
+    // 收集缩略图路径
+    if (it.thumbRelativePath) {
+      thumbPathsToDelete.push(it.thumbRelativePath)
+    }
+  }
+
+  // 3. 延迟批量异步删除物理文件
+  // 在 Windows 上，即使 <img> 标签被移除，Chromium 可能仍持有文件句柄一小段时间
+  // 延迟删除可以有效避免“文件正被占用”导致的闪退或错误
+  if (thumbPathsToDelete.length > 0) {
+    setTimeout(() => {
+      try {
+        // @ts-ignore
+        window.electron.deleteFile(thumbPathsToDelete)
+      } catch (e) {
+        console.error('Failed to batch delete thumbnails:', e)
+      }
+    }, 500) // 延迟 0.5s 确保句柄释放
+  }
 }
 
 // 拖拽重排状态与处理
@@ -205,6 +343,7 @@ const onDropThumb = (e: DragEvent, idx: number) => {
   copy.splice(insertIdx, 0, item)
   
   files.value = copy
+  saveFiles()
   draggingIndex.value = null
   insertPosition.value = null
 }
@@ -249,7 +388,11 @@ onUnmounted(() => {
 })
 
 onUnmounted(() => {
-  files.value.forEach((it) => it.url && URL.revokeObjectURL(it.url))
+  files.value.forEach((it) => {
+    if (it.url && it.url.startsWith('blob:')) {
+      URL.revokeObjectURL(it.url)
+    }
+  })
 })
 </script>
 
@@ -281,9 +424,13 @@ onUnmounted(() => {
            @dragend="onDragEndThumb"
         >
           <div class="index">{{ idx + 1 }}</div>
-          <img :src="f.url" :alt="f.name" @contextmenu.prevent="onThumbContextMenu($event, f.path)" />
+          <div v-if="!f.url" class="missing-placeholder">×</div>
+          <img v-else :src="f.url" :alt="f.name" @contextmenu.prevent="onThumbContextMenu($event, f.path)" />
           <div class="meta">
-            <div class="name" :title="f.path">{{ f.name }}</div>
+            <div class="name" :title="f.path">
+              <span v-if="f.missing" class="lose-label">【已丢失】</span>
+              {{ f.name }}
+            </div>
             <button class="link" @click="onRemove(f.path)">移除</button>
           </div>
         </div>
@@ -373,6 +520,22 @@ onUnmounted(() => {
   object-fit: cover;
   border-radius: 4px;
   background: #eee;
+}
+.missing-placeholder {
+  width: 100%;
+  height: 88px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(255, 0, 0, 0.05);
+  border: 1px dashed #f44;
+  border-radius: 4px;
+  color: #f44;
+  font-size: 40px;
+}
+.lose-label {
+  color: #f44;
+  font-weight: bold;
 }
 .thumb.dragging {
   opacity: 0.5;

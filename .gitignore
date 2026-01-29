@@ -28,3 +28,4 @@ dist-electron
 *.sln
 *.sw?
 src/plugins/external/pdf-manager/files
+src/plugins/external/pdf-manager/thumbnails
