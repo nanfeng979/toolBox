@@ -5,6 +5,7 @@ import FeatureNav from './components/FeatureNav.vue'
 import PdfViewerPage from './components/features/PdfViewerPage.vue'
 import ImageToPdf from './components/features/ImageToPdf.vue'
 import TextToPdf from './components/features/TextToPdf.vue'
+import SplitPdf from './components/features/SplitPdf.vue'
 import PdfViewer from './components/PdfViewer.vue'
 
 type ManagedFile = { path: string; name: string; relativePath: string; modifiedAt?: number }
@@ -14,12 +15,13 @@ const STORAGE_DIR = 'src/plugins/external/pdf-manager/files'
 const files = ref<ManagedFile[]>([])
 const currentPdfUrl = ref<string>('')
 const showSidebar = ref(true)
-const currentView = ref<'manage' | 'viewer' | 'image-to-pdf' | 'text-to-pdf'>('manage')
+const currentView = ref<'manage' | 'viewer' | 'image-to-pdf' | 'text-to-pdf' | 'split-pdf'>('manage')
 
 const features = [
   { id: 'manage', label: 'PDF 列表' },
   { id: 'image-to-pdf', label: '图片转 PDF' },
   { id: 'text-to-pdf', label: '文字转 PDF' },
+  { id: 'split-pdf', label: '拆分 PDF' },
   { id: 'viewer', label: '查看 PDF' }
 ] as const
 
@@ -163,7 +165,7 @@ const handleDragEnter = (e: DragEvent) => {
   
   // Only show overlay for PDF files or when we can't determine type yet
   // Don't show overlay for image-to-pdf view (let component handle it)
-  if (currentView.value !== 'image-to-pdf' && checkIsPdfDrag(e)) {
+  if (currentView.value !== 'image-to-pdf' && currentView.value !== 'split-pdf' && checkIsPdfDrag(e)) {
     isDragging.value = true
   }
 }
@@ -195,6 +197,10 @@ const handleDrop = async (e: DragEvent) => {
       return
     }
     
+    if (currentView.value === 'split-pdf') {
+      return
+    }
+
     // Handle PDF files
     const importedPaths: string[] = []
     for (let i = 0; i < fileList.length; i++) {
@@ -254,6 +260,14 @@ const handleTextGenerate = async (payload: { content: string; outputName: string
     console.error(err)
     alert('生成文字 PDF 失败')
   }
+}
+
+const handleSplitGenerated = (filePath: string) => {
+  refreshFiles().then(() => {
+    previewFile(filePath)
+    currentView.value = 'viewer'
+    showSidebar.value = true
+  })
 }
 
 onMounted(() => {
@@ -321,6 +335,7 @@ onMounted(() => {
             <PdfViewerPage v-if="currentView === 'viewer'" :src="currentPdfUrl" />
             <ImageToPdf v-else-if="currentView === 'image-to-pdf'" class="flex-1" @generated="handleImageGenerated" />
             <TextToPdf v-else-if="currentView === 'text-to-pdf'" class="flex-1" @generate="handleTextGenerate" />
+            <SplitPdf v-else-if="currentView === 'split-pdf'" class="flex-1" @generated="handleSplitGenerated" />
           </keep-alive>
         </div>
 
