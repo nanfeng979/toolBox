@@ -1,49 +1,20 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
-
 const props = defineProps<{
   files: { path: string; name: string; relativePath: string }[]
 }>()
 
 const emit = defineEmits<{
   (e: 'add-files'): void
-  (e: 'merge-files', files: string[]): void
   (e: 'preview-file', path: string): void
   (e: 'remove-file', file: { path: string; name: string; relativePath: string }): void
   (e: 'open-file', path: string): void
 }>()
-
-const selectedFiles = ref<Set<string>>(new Set())
-
-watch(
-  () => props.files.map((f) => f.path),
-  (paths) => {
-    const valid = new Set(paths)
-    selectedFiles.value.forEach((path) => {
-      if (!valid.has(path)) {
-        selectedFiles.value.delete(path)
-      }
-    })
-  }
-)
-
-const toggleSelection = (path: string) => {
-  if (selectedFiles.value.has(path)) {
-    selectedFiles.value.delete(path)
-  } else {
-    selectedFiles.value.add(path)
-  }
-}
 
 const handleDragStart = (e: DragEvent, path: string) => {
   if (e.dataTransfer) {
     e.dataTransfer.setData('text/plain', path)
     e.dataTransfer.effectAllowed = 'copy'
   }
-}
-
-const onMerge = () => {
-  emit('merge-files', Array.from(selectedFiles.value))
 }
 
 const confirmRemove = (file: { path: string; name: string; relativePath: string }) => {
@@ -56,37 +27,31 @@ const confirmRemove = (file: { path: string; name: string; relativePath: string 
 
 <template>
   <div class="pdf-sidebar">
-    <div class="sidebar-header">
-      <span>PDF 文件列表</span>
-      <div class="actions">
-        <button @click="$emit('add-files')" title="添加文件">➕</button>
-        <button @click="onMerge" :disabled="selectedFiles.size < 2" title="合并选中">🔗</button>
+      <div class="sidebar-header">
+        <span>PDF 文件列表</span>
+        <div class="actions">
+          <button @click="$emit('add-files')" title="添加文件">➕</button>
+        </div>
       </div>
-    </div>
     <div class="file-list">
       <div v-if="files.length === 0" class="empty-tip">
         点击上方 "+" 添加 PDF 文件<br>
         可以将加载的文件拖入左侧预览
       </div>
-      <div 
-        v-for="file in files" 
-        :key="file.path"
-        class="file-item"
-        draggable="true"
-        @dragstart="handleDragStart($event, file.path)"
-        @click="$emit('preview-file', file.path)"
-        @dblclick="$emit('open-file', file.path)"
-      >
-        <input 
-          type="checkbox" 
-          :checked="selectedFiles.has(file.path)"
-          @click.stop="toggleSelection(file.path)"
-        />
-        <div class="file-info">
-          <span class="file-name" :title="file.path">{{ file.name }}</span>
+        <div 
+          v-for="file in files" 
+          :key="file.path"
+          class="file-item"
+          draggable="true"
+          @dragstart="handleDragStart($event, file.path)"
+          @click="$emit('preview-file', file.path)"
+          @dblclick="$emit('open-file', file.path)"
+        >
+          <div class="file-info">
+            <span class="file-name" :title="file.path">{{ file.name }}</span>
+          </div>
+          <button class="remove-btn" @click.stop="confirmRemove(file)">×</button>
         </div>
-        <button class="remove-btn" @click.stop="confirmRemove(file)">×</button>
-      </div>
     </div>
   </div>
 </template>

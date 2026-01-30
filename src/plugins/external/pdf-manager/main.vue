@@ -114,23 +114,6 @@ const openFileView = (path: string) => {
   currentView.value = 'viewer'
 }
 
-const mergeFiles = async (filePaths: string[]) => {
-  if (filePaths.length < 2) return
-  // @ts-ignore
-  const result = await window.electron.mergePdfs(filePaths)
-  if (result.success) {
-    if (result.filePath) {
-      const storedPath = await copyFileIntoStorage(result.filePath)
-      await refreshFiles()
-      previewFile(storedPath || result.filePath)
-    }
-    alert('合并成功!')
-  } else {
-    if (result.error !== 'Canceled') {
-      alert(`合并失败: ${result.error}`)
-    }
-  }
-}
 
 const isDragging = ref(false)
 const dragCounter = ref(0)
@@ -354,7 +337,6 @@ onMounted(() => {
           v-if="showSidebar"
           :files="files"
           @add-files="addFiles"
-          @merge-files="mergeFiles"
           @preview-file="previewFile"
           @open-file="openFileView"
           @remove-file="removeFile"
