@@ -1,0 +1,8 @@
+{
+  "id": "excel-manager",
+  "name": "Excel Manager",
+  "version": "1.0.0",
+  "description": "View Excel files with Microsoft-like styling",
+  "main": "main.vue",
+  "icon": "table"
+}
