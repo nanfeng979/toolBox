@@ -148,8 +148,12 @@ const handleDragEnter = (e: DragEvent) => {
   dragCounter.value += 1
   
   // Only show overlay for PDF files or when we can't determine type yet
-  // Don't show overlay for image-to-pdf, split-pdf, merge-pdf views (let component handle it)
-  if (currentView.value !== 'image-to-pdf' && currentView.value !== 'split-pdf' && currentView.value !== 'merge-pdf' && checkIsPdfDrag(e)) {
+  // Don't show overlay for image-to-pdf, split-pdf, merge-pdf, viewer views (let component handle it)
+  if (currentView.value !== 'image-to-pdf' && 
+      currentView.value !== 'split-pdf' && 
+      currentView.value !== 'merge-pdf' && 
+      currentView.value !== 'viewer' && 
+      checkIsPdfDrag(e)) {
     isDragging.value = true
   }
 }
@@ -159,6 +163,30 @@ const handleDragLeave = (e: DragEvent) => {
   dragCounter.value = Math.max(0, dragCounter.value - 1)
   if (dragCounter.value === 0) {
     isDragging.value = false
+  }
+}
+
+const importAndPreviewPdfs = async (fileList: FileList | File[]) => {
+  const importedPaths: string[] = []
+  for (let i = 0; i < fileList.length; i++) {
+    const file = fileList[i]
+    if (file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')) {
+      // @ts-ignore
+      const maybePath = window.electron?.getPathForFile ? window.electron.getPathForFile(file) : (file as any).path
+      const absolutePath = maybePath && typeof maybePath.then === 'function' ? await maybePath : maybePath
+      if (absolutePath) {
+        const storedPath = await copyFileIntoStorage(absolutePath)
+        if (storedPath) {
+          importedPaths.push(storedPath)
+        }
+      }
+    }
+  }
+  if (importedPaths.length > 0) {
+    await refreshFiles()
+    showSidebar.value = true
+    currentView.value = 'viewer'
+    previewFile(importedPaths[importedPaths.length - 1])
   }
 }
 
@@ -181,32 +209,12 @@ const handleDrop = async (e: DragEvent) => {
       return
     }
     
-    if (currentView.value === 'split-pdf' || currentView.value === 'merge-pdf') {
+    if (currentView.value === 'split-pdf' || currentView.value === 'merge-pdf' || currentView.value === 'viewer') {
       return
     }
 
     // Handle PDF files
-    const importedPaths: string[] = []
-    for (let i = 0; i < fileList.length; i++) {
-      const file = fileList[i]
-      if (file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')) {
-        // @ts-ignore
-        const maybePath = window.electron?.getPathForFile ? window.electron.getPathForFile(file) : (file as any).path
-        const absolutePath = maybePath && typeof maybePath.then === 'function' ? await maybePath : maybePath
-        if (absolutePath) {
-          const storedPath = await copyFileIntoStorage(absolutePath)
-          if (storedPath) {
-            importedPaths.push(storedPath)
-          }
-        }
-      }
-    }
-    if (importedPaths.length > 0) {
-      await refreshFiles()
-      showSidebar.value = true
-      currentView.value = 'viewer'
-      previewFile(importedPaths[importedPaths.length - 1])
-    }
+    await importAndPreviewPdfs(fileList)
     return
   }
 
@@ -305,7 +313,13 @@ onMounted(() => {
       </div>
         <div class="content-area">
           <keep-alive>
-            <PdfViewerPage v-if="currentView === 'viewer'" :src="currentPdfUrl" />
+            <PdfViewerPage 
+              v-if="currentView === 'viewer'" 
+              :src="currentPdfUrl" 
+              @close="currentPdfUrl = ''" 
+              @drop-files="importAndPreviewPdfs"
+              @preview="previewFile"
+            />
             <ImageToPdf v-else-if="currentView === 'image-to-pdf'" class="flex-1" @generated="handleImageGenerated" />
             <TextToPdf v-else-if="currentView === 'text-to-pdf'" class="flex-1" @generate="handleTextGenerate" />
             <SplitPdf v-else-if="currentView === 'split-pdf'" class="flex-1" @generated="handleSplitGenerated" />
