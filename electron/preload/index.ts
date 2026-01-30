@@ -14,6 +14,7 @@ if (process.contextIsolated) {
         const arrayBuffer = await blob.arrayBuffer()
         return ipcRenderer.invoke('save-file', arrayBuffer, fileName, fileExt)
       },
+      writeFileToPath: (arrayBuffer: ArrayBuffer, targetPath: string) => ipcRenderer.invoke('write-file-to-path', arrayBuffer, targetPath),
       listFiles: (relativeDir: string, extensions?: string[]) => ipcRenderer.invoke('list-files', relativeDir, extensions),
       copyFileToDir: (payload: { sourcePath: string; targetDir: string; preferredName?: string; overwrite?: boolean }) => ipcRenderer.invoke('copy-file-to-dir', payload),
       deleteFile: (relativeFilePath: string) => ipcRenderer.invoke('delete-file', relativeFilePath),

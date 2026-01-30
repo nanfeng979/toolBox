@@ -29,3 +29,4 @@ dist-electron
 *.sw?
 src/plugins/external/pdf-manager/files
 src/plugins/external/pdf-manager/thumbnails
+src/plugins/external/excel-manager/files

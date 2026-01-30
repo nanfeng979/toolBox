@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, nextTick } from 'vue'
 import * as XLSX from 'xlsx'
+import SaveErrorDialog from './SaveErrorDialog.vue'
+import SaveSuccessToast from './SaveSuccessToast.vue'
 
 interface SheetData {
   name: string
@@ -13,6 +15,24 @@ const currentSheetIndex = ref(0)
 const fileName = ref('')
 const loading = ref(false)
 const containerRef = ref<HTMLElement | null>(null)
+const originalPath = ref<string | null>(null)
+const tempFilePath = ref<string | null>(null)
+const editableSheets = ref<SheetData[]>([])
+const isEditing = ref(false)
+const showSaveErrorDialog = ref(false)
+const saveErrorMessage = ref('')
+const showSaveSuccessToast = ref(false)
+const saveSuccessMessage = ref('')
+let toastTimer: number | null = null
+
+const displaySaveSuccess = (msg = '保存成功') => {
+  saveSuccessMessage.value = msg
+  showSaveSuccessToast.value = true
+  if (toastTimer) clearTimeout(toastTimer)
+  toastTimer = window.setTimeout(() => {
+    showSaveSuccessToast.value = false
+  }, 2500)
+}
 
 const DEFAULT_COLS = 26
 const DEFAULT_ROWS = 50
@@ -30,6 +50,10 @@ const sheets = computed<SheetData[]>(() => {
 })
 
 const currentSheetData = computed(() => {
+  if (isEditing.value && editableSheets.value.length) {
+    if (currentSheetIndex.value >= editableSheets.value.length) return []
+    return editableSheets.value[currentSheetIndex.value].data
+  }
   if (!sheets.value.length || currentSheetIndex.value >= sheets.value.length) return []
   return sheets.value[currentSheetIndex.value].data
 })
@@ -52,6 +76,29 @@ const handleFileChange = async (event: Event) => {
     currentSheetIndex.value = 0
     extraCols.value = 0
     extraRows.value = 0
+
+    // 获取真实文件路径（Electron 特性），并拷贝到插件文件夹作为临时编辑文件
+    try {
+      // @ts-ignore
+      const path = await window.electron.getPathForFile(file)
+      if (path) {
+        originalPath.value = path
+        // 拷贝到插件临时目录
+        // 将目标目录放在插件目录下的 files 文件夹
+        // @ts-ignore
+        const res = await window.electron.copyFileToDir({ sourcePath: path, targetDir: 'src/plugins/external/excel-manager/files', preferredName: `tmp_${Date.now()}_${file.name}`, overwrite: false })
+        if (res && res.success) {
+          tempFilePath.value = res.filePath
+        }
+      }
+    } catch (err) {
+      console.warn('Could not determine original path or copy file:', err)
+    }
+
+    // 初始化可编辑副本
+    await nextTick()
+    editableSheets.value = JSON.parse(JSON.stringify(sheets.value))
+    isEditing.value = true
   } catch (error) {
     console.error('Error reading excel file:', error)
     // You might want to show a notification here
@@ -59,6 +106,92 @@ const handleFileChange = async (event: Event) => {
     loading.value = false
     // Reset input so same file can be selected again if needed
     input.value = ''
+  }
+}
+
+const updateCell = (r: number, c: number, value: any) => {
+  if (!editableSheets.value[currentSheetIndex.value]) return
+  const sheet = editableSheets.value[currentSheetIndex.value].data
+  if (!sheet[r]) sheet[r] = []
+  sheet[r][c] = value
+}
+
+const displaySaveError = (text: string) => {
+  saveErrorMessage.value = text
+  showSaveErrorDialog.value = true
+}
+
+const hideSaveError = () => {
+  showSaveErrorDialog.value = false
+}
+
+const retrySave = async () => {
+  hideSaveError()
+  await saveToOriginal()
+}
+
+const cancelSaveError = () => {
+  hideSaveError()
+}
+
+const saveToOriginal = async () => {
+  if (!originalPath.value) return { success: false, error: 'Original path unknown' }
+
+  // 将 editableSheets 写入新的 workbook
+  const outWb = XLSX.utils.book_new()
+  for (const s of editableSheets.value) {
+    const ws = XLSX.utils.aoa_to_sheet(s.data || [])
+    XLSX.utils.book_append_sheet(outWb, ws, s.name || 'Sheet')
+  }
+
+  const arrayBuffer = XLSX.write(outWb, { bookType: 'xlsx', type: 'array' }) as ArrayBuffer
+  try {
+    // @ts-ignore
+    const res = await window.electron.writeFileToPath(arrayBuffer, originalPath.value)
+    if (res && res.success) {
+      hideSaveError()
+      displaySaveSuccess()
+      // 更新 tempFilePath 备份
+      if (tempFilePath.value) {
+        const parts = tempFilePath.value.split(/[/\\]/)
+        const base = parts[parts.length - 1]
+        // @ts-ignore
+        await window.electron.copyFileToDir({ sourcePath: originalPath.value, targetDir: 'src/plugins/external/excel-manager/files', preferredName: base, overwrite: true })
+      }
+      return { success: true }
+    }
+    displaySaveError(res?.error || '保存失败，未知错误')
+    return { success: false, error: res?.error }
+  } catch (err) {
+    const errorObj = err as { code?: string; message?: string }
+    const message = errorObj?.message || '保存失败，未知错误'
+    const busyCodes = ['EBUSY', 'EPERM', 'EACCES']
+    const isBusy = busyCodes.includes(errorObj?.code ?? '') || /open|lock|占用/i.test(message)
+    const prompt = isBusy
+      ? '文件正在被其他程序占用，请关闭后重试。'
+      : `保存失败：${message}`
+    displaySaveError(prompt)
+    return { success: false, error: message }
+  }
+}
+
+const saveAs = async () => {
+  // 将 editableSheets 写入新的 workbook
+  const outWb = XLSX.utils.book_new()
+  for (const s of editableSheets.value) {
+    const ws = XLSX.utils.aoa_to_sheet(s.data || [])
+    XLSX.utils.book_append_sheet(outWb, ws, s.name || 'Sheet')
+  }
+
+  const arrayBuffer = XLSX.write(outWb, { bookType: 'xlsx', type: 'array' }) as ArrayBuffer
+  const blob = new Blob([arrayBuffer], { type: 'application/octet-stream' })
+  try {
+    // @ts-ignore
+    const res = await window.electron.saveFile(blob, fileName.value || 'book.xlsx', 'xlsx')
+    return res
+  } catch (err) {
+    const errorObj = err as { message?: string }
+    return { success: false, error: errorObj?.message || '保存失败' }
   }
 }
 
@@ -165,6 +298,12 @@ onMounted(() => {
       <button class="btn primary" @click="triggerFileSelect">
         <span class="icon">📂</span> 打开 Excel 文件
       </button>
+      <button :class="['btn', { primary: isEditing }]" :disabled="!isEditing" @click="saveToOriginal">
+        💾 保存
+      </button>
+      <button class="btn" :disabled="!isEditing" @click="saveAs">
+        另存为
+      </button>
       <span v-if="fileName" class="file-name">{{ fileName }}</span>
       <input 
         ref="fileInput"
@@ -190,8 +329,14 @@ onMounted(() => {
             <tr v-for="rIndex in totalRows" :key="rIndex">
               <td class="row-header-cell">{{ rIndex }}</td>
               <td v-for="cIndex in totalCols" :key="cIndex" class="grid-cell" 
-                  :class="{ 'empty': !currentSheetData[rIndex-1]?.[cIndex-1] }">
-                {{ currentSheetData[rIndex-1]?.[cIndex-1] }}
+                  :class="{ 'empty': !editableSheets[currentSheetIndex]?.data?.[rIndex-1]?.[cIndex-1] }">
+                <div
+                  contenteditable="true"
+                  @input="(e) => updateCell(rIndex-1, cIndex-1, (e.target as HTMLElement).innerText)"
+                  @blur="(e) => updateCell(rIndex-1, cIndex-1, (e.target as HTMLElement).innerText)"
+                >
+                  {{ editableSheets[currentSheetIndex]?.data?.[rIndex-1]?.[cIndex-1] }}
+                </div>
               </td>
             </tr>
           </tbody>
@@ -214,6 +359,17 @@ onMounted(() => {
     <div v-else class="empty-state">
       <p>请点击上方按钮选择一个 Excel 文件进行查看</p>
     </div>
+
+    <SaveErrorDialog
+      :show="showSaveErrorDialog"
+      :message="saveErrorMessage"
+      @retry="retrySave"
+      @cancel="cancelSaveError"
+    />
+    <SaveSuccessToast
+      :show="showSaveSuccessToast"
+      :message="saveSuccessMessage"
+    />
   </div>
 </template>
 

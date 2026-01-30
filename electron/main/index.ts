@@ -353,6 +353,19 @@ app.whenReady().then(() => {
     }
   })
 
+  // 将 ArrayBuffer 写入指定路径（用于覆盖原文件）
+  ipcMain.handle('write-file-to-path', async (_, arrayBuffer: ArrayBuffer, targetPath: string) => {
+    try {
+      if (!targetPath) throw new Error('Target path required')
+      const buffer = Buffer.from(arrayBuffer)
+      fs.writeFileSync(targetPath, buffer)
+      return { success: true, filePath: targetPath }
+    } catch (error) {
+      console.error('write-file-to-path error:', error)
+      return { success: false, error: String(error) }
+    }
+  })
+
   // 列出指定目录文件
   ipcMain.handle('list-files', async (_, relativeDir: string, extensions?: string[]) => {
     try {
