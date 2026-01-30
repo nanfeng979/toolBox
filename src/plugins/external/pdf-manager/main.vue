@@ -16,15 +16,14 @@ const STORAGE_DIR = 'src/plugins/external/pdf-manager/files'
 const files = ref<ManagedFile[]>([])
 const currentPdfUrl = ref<string>('')
 const showSidebar = ref(true)
-const currentView = ref<'manage' | 'viewer' | 'image-to-pdf' | 'text-to-pdf' | 'split-pdf' | 'merge-pdf'>('manage')
+const currentView = ref<'viewer' | 'image-to-pdf' | 'text-to-pdf' | 'split-pdf' | 'merge-pdf'>('viewer')
 
 const features = [
-  { id: 'manage', label: 'PDF 列表' },
+  { id: 'viewer', label: '查看 PDF' },
   { id: 'image-to-pdf', label: '图片转 PDF' },
   { id: 'text-to-pdf', label: '文字转 PDF' },
   { id: 'split-pdf', label: '拆分 PDF' },
-  { id: 'merge-pdf', label: '合并 PDF' },
-  { id: 'viewer', label: '查看 PDF' }
+  { id: 'merge-pdf', label: '合并 PDF' }
 ] as const
 
 const normalizePath = (pathStr: string) => pathStr.replace(/\\/g, '/')
@@ -205,7 +204,7 @@ const handleDrop = async (e: DragEvent) => {
     if (importedPaths.length > 0) {
       await refreshFiles()
       showSidebar.value = true
-      currentView.value = 'manage'
+      currentView.value = 'viewer'
       previewFile(importedPaths[importedPaths.length - 1])
     }
     return
@@ -305,25 +304,6 @@ onMounted(() => {
         </div>
       </div>
         <div class="content-area">
-          <template v-if="currentView === 'manage'">
-            <div 
-              class="preview-area"
-              @dragover.prevent
-              @drop="handleDrop"
-            >
-              <PdfViewer 
-                v-if="currentPdfUrl" 
-                :src="currentPdfUrl" 
-              />
-              <div v-else class="placeholder">
-                <div class="placeholder-content">
-                  <div class="icon">📄</div>
-                  <div class="text">从右侧列表选择或拖拽 PDF 文件进行预览</div>
-                </div>
-              </div>
-            </div>
-          </template>
-
           <keep-alive>
             <PdfViewerPage v-if="currentView === 'viewer'" :src="currentPdfUrl" />
             <ImageToPdf v-else-if="currentView === 'image-to-pdf'" class="flex-1" @generated="handleImageGenerated" />
