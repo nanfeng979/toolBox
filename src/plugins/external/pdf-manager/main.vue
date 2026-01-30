@@ -6,6 +6,7 @@ import PdfViewerPage from './components/features/PdfViewerPage.vue'
 import ImageToPdf from './components/features/ImageToPdf.vue'
 import TextToPdf from './components/features/TextToPdf.vue'
 import SplitPdf from './components/features/SplitPdf.vue'
+import MergePdf from './components/features/MergePdf.vue'
 import PdfViewer from './components/PdfViewer.vue'
 
 type ManagedFile = { path: string; name: string; relativePath: string; modifiedAt?: number }
@@ -15,13 +16,14 @@ const STORAGE_DIR = 'src/plugins/external/pdf-manager/files'
 const files = ref<ManagedFile[]>([])
 const currentPdfUrl = ref<string>('')
 const showSidebar = ref(true)
-const currentView = ref<'manage' | 'viewer' | 'image-to-pdf' | 'text-to-pdf' | 'split-pdf'>('manage')
+const currentView = ref<'manage' | 'viewer' | 'image-to-pdf' | 'text-to-pdf' | 'split-pdf' | 'merge-pdf'>('manage')
 
 const features = [
   { id: 'manage', label: 'PDF 列表' },
   { id: 'image-to-pdf', label: '图片转 PDF' },
   { id: 'text-to-pdf', label: '文字转 PDF' },
   { id: 'split-pdf', label: '拆分 PDF' },
+  { id: 'merge-pdf', label: '合并 PDF' },
   { id: 'viewer', label: '查看 PDF' }
 ] as const
 
@@ -164,8 +166,8 @@ const handleDragEnter = (e: DragEvent) => {
   dragCounter.value += 1
   
   // Only show overlay for PDF files or when we can't determine type yet
-  // Don't show overlay for image-to-pdf view (let component handle it)
-  if (currentView.value !== 'image-to-pdf' && currentView.value !== 'split-pdf' && checkIsPdfDrag(e)) {
+  // Don't show overlay for image-to-pdf, split-pdf, merge-pdf views (let component handle it)
+  if (currentView.value !== 'image-to-pdf' && currentView.value !== 'split-pdf' && currentView.value !== 'merge-pdf' && checkIsPdfDrag(e)) {
     isDragging.value = true
   }
 }
@@ -197,7 +199,7 @@ const handleDrop = async (e: DragEvent) => {
       return
     }
     
-    if (currentView.value === 'split-pdf') {
+    if (currentView.value === 'split-pdf' || currentView.value === 'merge-pdf') {
       return
     }
 
@@ -263,6 +265,14 @@ const handleTextGenerate = async (payload: { content: string; outputName: string
 }
 
 const handleSplitGenerated = (filePath: string) => {
+  refreshFiles().then(() => {
+    previewFile(filePath)
+    currentView.value = 'viewer'
+    showSidebar.value = true
+  })
+}
+
+const handleMergeGenerated = (filePath: string) => {
   refreshFiles().then(() => {
     previewFile(filePath)
     currentView.value = 'viewer'
@@ -336,6 +346,7 @@ onMounted(() => {
             <ImageToPdf v-else-if="currentView === 'image-to-pdf'" class="flex-1" @generated="handleImageGenerated" />
             <TextToPdf v-else-if="currentView === 'text-to-pdf'" class="flex-1" @generate="handleTextGenerate" />
             <SplitPdf v-else-if="currentView === 'split-pdf'" class="flex-1" @generated="handleSplitGenerated" />
+            <MergePdf v-else-if="currentView === 'merge-pdf'" class="flex-1" @generated="handleMergeGenerated" />
           </keep-alive>
         </div>
 
