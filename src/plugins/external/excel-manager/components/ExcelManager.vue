@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed } from 'vue'
+import { ref, computed, onMounted, nextTick } from 'vue'
 import * as XLSX from 'xlsx'
 
 interface SheetData {
@@ -12,6 +12,12 @@ const workbook = ref<XLSX.WorkBook | null>(null)
 const currentSheetIndex = ref(0)
 const fileName = ref('')
 const loading = ref(false)
+const containerRef = ref<HTMLElement | null>(null)
+
+const DEFAULT_COLS = 26
+const DEFAULT_ROWS = 50
+const extraCols = ref(0)
+const extraRows = ref(0)
 
 const sheets = computed<SheetData[]>(() => {
   if (!workbook.value) return []
@@ -44,6 +50,8 @@ const handleFileChange = async (event: Event) => {
     const arrayBuffer = await file.arrayBuffer()
     workbook.value = XLSX.read(arrayBuffer, { type: 'array' })
     currentSheetIndex.value = 0
+    extraCols.value = 0
+    extraRows.value = 0
   } catch (error) {
     console.error('Error reading excel file:', error)
     // You might want to show a notification here
@@ -65,9 +73,89 @@ const getColumnLetter = (colIndex: number): string => {
   return letter;
 }
 
-const maxCols = computed(() => {
+const maxColsInData = computed(() => {
   if (!currentSheetData.value.length) return 0
   return Math.max(...currentSheetData.value.map(row => row.length))
+})
+
+const totalCols = computed(() => {
+  return Math.max(maxColsInData.value, DEFAULT_COLS) + extraCols.value
+})
+
+const totalRows = computed(() => {
+  return Math.max(currentSheetData.value.length, DEFAULT_ROWS) + extraRows.value
+})
+
+const handleScroll = (e: Event) => {
+  const target = e.target as HTMLElement
+  const { scrollLeft, scrollTop, scrollWidth, scrollHeight, clientWidth, clientHeight } = target
+
+  // Check if we are close to the right edge
+  if (scrollLeft + clientWidth > scrollWidth - 100) {
+    extraCols.value += 5
+  }
+
+  // Check if we are close to the bottom edge
+  if (scrollTop + clientHeight > scrollHeight - 100) {
+    extraRows.value += 10
+  }
+
+    // 回退时自动减少最大列
+    if (scrollLeft < 50 && extraCols.value > 0) {
+      // 检查右侧扩展区域是否全为空
+      const colStart = Math.max(maxColsInData.value, DEFAULT_COLS) + extraCols.value - 5
+      let hasData = false
+      for (let c = colStart; c < Math.max(maxColsInData.value, DEFAULT_COLS) + extraCols.value; c++) {
+        for (let r = 0; r < totalRows.value; r++) {
+          if (currentSheetData.value[r]?.[c]) {
+            hasData = true
+            break
+          }
+        }
+        if (hasData) break
+      }
+      if (!hasData) extraCols.value = Math.max(0, extraCols.value - 5)
+        if (!hasData) nextTick(() => {
+          if (containerRef.value) {
+            containerRef.value.scrollLeft = containerRef.value.scrollLeft
+          }
+        })
+    }
+
+    // 回退时自动减少最大行
+    if (scrollTop < 50 && extraRows.value > 0) {
+      // 检查底部扩展区域是否全为空
+      const rowStart = Math.max(currentSheetData.value.length, DEFAULT_ROWS) + extraRows.value - 10
+      let hasData = false
+      for (let r = rowStart; r < Math.max(currentSheetData.value.length, DEFAULT_ROWS) + extraRows.value; r++) {
+        for (let c = 0; c < totalCols.value; c++) {
+          if (currentSheetData.value[r]?.[c]) {
+            hasData = true
+            break
+          }
+        }
+        if (hasData) break
+      }
+      if (!hasData) extraRows.value = Math.max(0, extraRows.value - 10)
+        if (!hasData) nextTick(() => {
+          if (containerRef.value) {
+            containerRef.value.scrollTop = containerRef.value.scrollTop
+          }
+        })
+    }
+}
+
+onMounted(() => {
+  if (containerRef.value) {
+    const { clientWidth, clientHeight } = containerRef.value
+    // Initial calculation to fill the screen if needed
+    // Assuming col width ~80px, row height ~25px
+    const neededCols = Math.ceil(clientWidth / 80) + 5
+    const neededRows = Math.ceil(clientHeight / 25) + 5
+    
+    if (neededCols > DEFAULT_COLS) extraCols.value = neededCols - DEFAULT_COLS
+    if (neededRows > DEFAULT_ROWS) extraRows.value = neededRows - DEFAULT_ROWS
+  }
 })
 </script>
 
@@ -88,25 +176,23 @@ const maxCols = computed(() => {
     </div>
 
     <div class="excel-preview__container" v-if="sheets.length > 0">
-      <div class="excel-grid-wrapper">
+      <div ref="containerRef" class="excel-grid-wrapper" @scroll="handleScroll">
         <table class="excel-grid">
           <thead>
             <tr>
               <th class="row-header-cell corner"></th>
-              <th v-for="c in maxCols" :key="c" class="col-header-cell">
+              <th v-for="c in totalCols" :key="c" class="col-header-cell">
                 {{ getColumnLetter(c - 1) }}
               </th>
             </tr>
           </thead>
           <tbody>
-            <tr v-for="(row, rIndex) in currentSheetData" :key="rIndex">
-              <td class="row-header-cell">{{ rIndex + 1 }}</td>
-              <td v-for="(cell, cIndex) in row" :key="cIndex" class="grid-cell" :class="{ 'empty': !cell }">
-                <!-- Simple rendering, can be improved for dates/numbers -->
-                {{ cell }}
+            <tr v-for="rIndex in totalRows" :key="rIndex">
+              <td class="row-header-cell">{{ rIndex }}</td>
+              <td v-for="cIndex in totalCols" :key="cIndex" class="grid-cell" 
+                  :class="{ 'empty': !currentSheetData[rIndex-1]?.[cIndex-1] }">
+                {{ currentSheetData[rIndex-1]?.[cIndex-1] }}
               </td>
-              <!-- Fill remaining cells in row if it's shorter than maxCols -->
-              <td v-for="i in (maxCols - row.length)" :key="`empty-${i}`" class="grid-cell empty"></td>
             </tr>
           </tbody>
         </table>
