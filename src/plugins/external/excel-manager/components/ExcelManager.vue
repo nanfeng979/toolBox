@@ -116,6 +116,107 @@ const updateCell = (r: number, c: number, value: any) => {
   sheet[r][c] = value
 }
 
+// Formula support: basic addition and A1 references (e.g. =A1+B2+3)
+const cellRefToIndexes = (refStr: string) => {
+  const m = /^([A-Za-z]+)(\d+)$/.exec(refStr)
+  if (!m) return null
+  const colPart = m[1].toUpperCase()
+  let col = 0
+  for (let i = 0; i < colPart.length; i++) {
+    col = col * 26 + (colPart.charCodeAt(i) - 64)
+  }
+  const row = parseInt(m[2], 10)
+  return { r: row - 1, c: col - 1 }
+}
+
+const isFormula = (raw: string) => typeof raw === 'string' && raw.startsWith('=')
+
+const evaluatedCache = ref<Record<string, number | string>>({})
+
+const evaluateCellCompute = (r: number, c: number, visited = new Set<string>()): number | string => {
+  const key = `${r},${c}`
+  if (evaluatedCache.value[key] !== undefined) return evaluatedCache.value[key]
+  if (visited.has(key)) return (evaluatedCache.value[key] = '#CYCLE')
+  visited.add(key)
+  const raw = (editableSheets.value[currentSheetIndex.value]?.data?.[r]?.[c] ?? '') as any
+  const s = String(raw ?? '')
+  if (!isFormula(s)) {
+    const n = parseFloat(s as string)
+    return (evaluatedCache.value[key] = (isNaN(n) ? s : n))
+  }
+  const expr = s.slice(1)
+  const parts = expr.split('+').map(p => p.trim()).filter(Boolean)
+  let sum = 0
+  for (const part of parts) {
+    const ref = cellRefToIndexes(part)
+    if (ref) {
+      const val = evaluateCellCompute(ref.r, ref.c, visited)
+      if (typeof val === 'number') sum += val
+      else {
+        const nv = parseFloat(String(val))
+        sum += isNaN(nv) ? 0 : nv
+      }
+    } else {
+      const nv = parseFloat(part.replace(/[^0-9.\-]/g, ''))
+      sum += isNaN(nv) ? 0 : nv
+    }
+  }
+  return (evaluatedCache.value[key] = sum)
+}
+
+const computeAllFormulas = () => {
+  evaluatedCache.value = {}
+  const rows = Math.max(currentSheetData.value.length, DEFAULT_ROWS) + extraRows.value
+  const cols = Math.max(maxColsInData.value, DEFAULT_COLS) + extraCols.value
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const raw = editableSheets.value[currentSheetIndex.value]?.data?.[r]?.[c]
+      if (raw != null && isFormula(String(raw))) {
+        try { evaluateCellCompute(r, c, new Set()) } catch (e) { /* swallow */ }
+      }
+    }
+  }
+}
+
+const focusedCell = ref<{ r: number; c: number } | null>(null)
+
+const onCellFocus = (e: Event, r: number, c: number) => {
+  focusedCell.value = { r, c }
+  const el = e.target as HTMLElement
+  const raw = (editableSheets.value[currentSheetIndex.value]?.data?.[r]?.[c] ?? '')
+  el.innerText = raw == null ? '' : String(raw)
+}
+
+const onCellBlur = (e: Event, r: number, c: number) => {
+  const el = e.target as HTMLElement
+  const val = el.innerText
+  updateCell(r, c, val)
+  focusedCell.value = null
+  
+  // 触发全局计算，确保所有公式（包括依赖当前单元格的公式）都能更新，并刷新缓存
+  computeAllFormulas()
+  
+  // 恢复显示值（计算结论或原始值）
+  // 因为在 onCellFocus 中手动修改了 innerText，失焦时需要手动同步回来
+  el.innerText = String(getDisplayValue(r, c))
+}
+
+const onCellKeydown = (e: KeyboardEvent, r: number, c: number) => {
+  if (e.key === 'Enter') {
+    e.preventDefault()
+    const el = e.target as HTMLElement
+    // 直接调用 blur，所有的提交和计算逻辑都在 onCellBlur 中处理
+    el.blur()
+  }
+}
+
+const getDisplayValue = (r: number, c: number) => {
+  const key = `${r},${c}`
+  if (evaluatedCache.value[key] !== undefined) return evaluatedCache.value[key]
+  const raw = (editableSheets.value[currentSheetIndex.value]?.data?.[r]?.[c] ?? '')
+  return raw == null ? '' : raw
+}
+
 const displaySaveError = (text: string) => {
   saveErrorMessage.value = text
   showSaveErrorDialog.value = true
@@ -332,10 +433,12 @@ onMounted(() => {
                   :class="{ 'empty': !editableSheets[currentSheetIndex]?.data?.[rIndex-1]?.[cIndex-1] }">
                 <div
                   contenteditable="true"
+                  @focus="(e) => onCellFocus(e, rIndex-1, cIndex-1)"
+                  @blur="(e) => onCellBlur(e, rIndex-1, cIndex-1)"
                   @input="(e) => updateCell(rIndex-1, cIndex-1, (e.target as HTMLElement).innerText)"
-                  @blur="(e) => updateCell(rIndex-1, cIndex-1, (e.target as HTMLElement).innerText)"
+                  @keydown="(e) => onCellKeydown(e, rIndex-1, cIndex-1)"
                 >
-                  {{ editableSheets[currentSheetIndex]?.data?.[rIndex-1]?.[cIndex-1] }}
+                  {{ getDisplayValue(rIndex-1, cIndex-1) }}
                 </div>
               </td>
             </tr>
