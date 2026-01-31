@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref, computed, inject, watch, nextTick } from 'vue'
+import { parseFormulaReferences, FORMULA_COLORS, tokenizeFormula, cellRefToIndexes } from '../scripts/excelCalc'
 
 const props = defineProps<{
   r: number
@@ -15,6 +16,86 @@ const context = inject<any>('excel-context')
 
 const cellRef = ref<HTMLElement | null>(null)
 const isEditing = ref(false)
+
+// Caret persistence helpers
+const saveCaretPosition = (element: HTMLElement) => {
+  const selection = window.getSelection()
+  if (!selection || !selection.rangeCount) return 0
+  const range = selection.getRangeAt(0)
+  const preSelectionRange = range.cloneRange()
+  preSelectionRange.selectNodeContents(element)
+  preSelectionRange.setEnd(range.startContainer, range.startOffset)
+  return preSelectionRange.toString().length
+}
+
+const restoreCaretPosition = (element: HTMLElement, position: number) => {
+  let charCount = 0
+  const nodeStack: Node[] = [element]
+  let node: Node | undefined
+  let found = false
+
+  while (!found && (node = nodeStack.pop())) {
+    if (node.nodeType === 3) { // Text node
+      const nextCharCount = charCount + (node as Text).length
+      if (position <= nextCharCount) {
+        const range = document.createRange()
+        const sel = window.getSelection()
+        range.setStart(node, position - charCount)
+        range.collapse(true)
+        sel?.removeAllRanges()
+        sel?.addRange(range)
+        found = true
+      }
+      charCount = nextCharCount
+    } else {
+      let i = node.childNodes.length
+      while (i--) {
+        nodeStack.push(node.childNodes[i])
+      }
+    }
+  }
+}
+
+const renderTokenized = (el: HTMLElement, text: string) => {
+  const tokens = tokenizeFormula(text)
+  const refMap = new Map()
+  let refCount = 0
+  
+  el.innerHTML = tokens.map(token => {
+    if (token.type === 'ref') {
+      const cleanRef = token.value.toUpperCase().replace(/\$/g, '')
+      if (!refMap.has(cleanRef)) {
+        refMap.set(cleanRef, FORMULA_COLORS[refCount % FORMULA_COLORS.length])
+        refCount++
+      }
+      const color = refMap.get(cleanRef)
+      return `<span class="formula-ref" data-ref="${token.value}" style="background: ${color}33; color: #222; border-radius: 3px; padding: 0 2px; cursor: pointer;">${token.value}</span>`
+    } else if (token.type === 'operator') {
+      return `<span style="color: #666;">${token.value}</span>`
+    } else if (token.type === 'number') {
+      return `<span style="color: #098658;">${token.value}</span>`
+    }
+    return token.value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+  }).join('')
+}
+
+// 内部计算：是否被公式引用高亮
+const highlightInfo = computed(() => {
+  if (!context.highlightedReferences.value) return null
+  return context.highlightedReferences.value.find((ref: any) => ref.r === props.r && ref.c === props.c)
+})
+
+const highlightStyle = computed(() => {
+  if (!highlightInfo.value) return {}
+  const color = highlightInfo.value.color
+  const isActive = context.activeReference.value?.r === props.r && context.activeReference.value?.c === props.c
+  
+  return {
+    backgroundColor: isActive ? `${color}66` : `${color}15`, // Deeper background if active
+    boxShadow: `inset 0 0 0 2px ${color}`, // Thicker border if active
+    zIndex: isActive ? 2 : 1
+  }
+})
 
 // 内部计算：是否获取焦点
 const isFocused = computed(() => {
@@ -66,7 +147,9 @@ const onFocus = () => {
   context.focusedCell.value = { r: props.r, c: props.c }
   if (isEditing.value && cellRef.value) {
     const raw = props.value == null ? '' : String(props.value)
-    cellRef.value.innerText = raw
+    renderTokenized(cellRef.value, raw)
+    // Initial parse to show external highlights if it's already a formula
+    onInput({ target: cellRef.value } as any)
   }
 }
 
@@ -78,8 +161,54 @@ const onBlur = () => {
     // exit edit mode
     isEditing.value = false
     context.focusedCell.value = null
+    context.highlightedReferences.value = [] // Clear highlights on blur
+    context.activeReference.value = null // Clear active reference on blur
     // 失焦时恢复显示计算后的值
     cellRef.value.innerText = String(props.displayValue)
+  }
+}
+
+const onInput = (e: Event) => {
+  if (!isEditing.value) return
+  const element = e.target as HTMLElement
+  const text = element.innerText
+  
+  if (text.startsWith('=')) {
+    // Save caret
+    const pos = saveCaretPosition(element)
+    
+    // Update external highlights
+    const refs = parseFormulaReferences(text)
+    context.highlightedReferences.value = refs.map((ref, index) => ({
+      r: ref.r,
+      c: ref.c,
+      color: FORMULA_COLORS[index % FORMULA_COLORS.length]
+    }))
+
+    // Re-render local tokens
+    renderTokenized(element, text)
+    
+    // Restore caret
+    restoreCaretPosition(element, pos)
+  } else {
+    context.highlightedReferences.value = []
+  }
+}
+
+const onCellClick = (e: MouseEvent) => {
+  const target = e.target as HTMLElement
+  if (target.classList.contains('formula-ref')) {
+    const refStr = target.dataset.ref
+    if (refStr) {
+      const coords = cellRefToIndexes(refStr)
+      if (coords) {
+        context.activeReference.value = { r: coords.r, c: coords.c }
+        // Optional: you can still alert for testing
+        // alert(`单元格引用: ${refStr} (Row: ${coords.r}, Col: ${coords.c})`)
+      }
+    }
+  } else {
+    context.activeReference.value = null
   }
 }
 
@@ -97,8 +226,11 @@ const onDblclick = async () => {
   await nextTick()
   if (cellRef.value) {
     const raw = props.value == null ? '' : String(props.value)
-    cellRef.value.innerText = raw
+    renderTokenized(cellRef.value, raw)
     cellRef.value.focus()
+    // Initial parse to show highlights
+    onInput({ target: cellRef.value } as any)
+    
     // place caret at end
     const range = document.createRange()
     range.selectNodeContents(cellRef.value)
@@ -125,6 +257,7 @@ watch(() => props.displayValue, (newDisplay) => {
         'selected': isSelected,
         ...borderClasses
       }"
+      :style="highlightStyle"
       @mousedown="onMousedown"
       @mouseenter="onMouseenter"
       :data-r="r"
@@ -135,7 +268,9 @@ watch(() => props.displayValue, (newDisplay) => {
       :contenteditable="isEditing"
       @focus="onFocus"
       @blur="onBlur"
+      @input="onInput"
       @keydown="onKeydown"
+      @click="onCellClick"
       @dblclick.stop.prevent="onDblclick"
     >
       {{ displayValue }}

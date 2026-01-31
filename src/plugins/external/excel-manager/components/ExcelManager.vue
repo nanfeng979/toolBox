@@ -129,6 +129,8 @@ const updateCell = (r: number, c: number, value: any) => {
 const evaluatedCache = ref<Record<string, number | string>>({})
 
 const focusedCell = ref<{ r: number; c: number } | null>(null)
+const highlightedReferences = ref<Array<{ r: number; c: number; color: string }>>([])
+const activeReference = ref<{ r: number; c: number } | null>(null)
 
 const selectionStart = ref<{ r: number; c: number } | null>(null)
 const selectionEnd = ref<{ r: number; c: number } | null>(null)
@@ -381,6 +383,8 @@ provide('excel-context', {
   selectionEnd,
   isSelecting,
   focusedCell,
+  highlightedReferences,
+  activeReference,
   startSelection,
   updateSelection,
   handleCellUpdate,

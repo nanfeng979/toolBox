@@ -16,6 +16,70 @@ export const cellRefToIndexes = (refStr: string) => {
 
 export const isFormula = (raw: string) => typeof raw === 'string' && raw.startsWith('=')
 
+/**
+ * Parses a formula and returns all unique cell references found within it.
+ */
+export const parseFormulaReferences = (formula: string) => {
+  if (!isFormula(formula)) return []
+  const refRegex = /\$?[A-Z]+\$?[0-9]+/g
+  const matches = formula.match(refRegex) || []
+  const uniqueRefs = [...new Set(matches)]
+  
+  return uniqueRefs.map(refStr => {
+    const cleanRef = refStr.replace(/\$/g, '')
+    const indexes = cellRefToIndexes(cleanRef)
+    return {
+      raw: refStr,
+      ...indexes
+    }
+  }).filter(item => item.r !== null && item.c !== null)
+}
+
+/**
+ * A standard set of colors for formula highlighting, similar to Excel.
+ */
+export const FORMULA_COLORS = [
+  '#2196F3', // Blue
+  '#4CAF50', // Green
+  '#F44336', // Red
+  '#9C27B0', // Purple
+  '#FF9800', // Orange
+  '#00BCD4', // Cyan
+  '#795548', // Brown
+  '#607D8B'  // Blue Grey
+]
+
+/**
+ * Tokenizes a formula for semantic rendering.
+ */
+export const tokenizeFormula = (formula: string) => {
+  if (!isFormula(formula)) return [{ type: 'text', value: formula }]
+  
+  const tokens: { type: 'operator' | 'ref' | 'text' | 'number'; value: string }[] = []
+  const refRegex = /^(\$?[A-Z]+\$?[0-9]+)/i
+  const opRegex = /^([=\+\-\*\/\(\),:])/
+  const numRegex = /^([0-9\.]+)/
+
+  let remaining = formula
+  while (remaining.length > 0) {
+    let match
+    if ((match = remaining.match(refRegex))) {
+      tokens.push({ type: 'ref', value: match[1] })
+      remaining = remaining.substring(match[1].length)
+    } else if ((match = remaining.match(opRegex))) {
+      tokens.push({ type: 'operator', value: match[1] })
+      remaining = remaining.substring(match[1].length)
+    } else if ((match = remaining.match(numRegex))) {
+      tokens.push({ type: 'number', value: match[1] })
+      remaining = remaining.substring(match[1].length)
+    } else {
+      tokens.push({ type: 'text', value: remaining[0] })
+      remaining = remaining.substring(1)
+    }
+  }
+  return tokens
+}
+
 export const getColumnLetter = (colIndex: number): string => {
   let temp: number
   let letter = ''
@@ -140,4 +204,7 @@ export default {
   evaluateCellCompute,
   adjustFormula,
   computeAllFormulas,
+  parseFormulaReferences,
+  tokenizeFormula,
+  FORMULA_COLORS,
 }
