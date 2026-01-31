@@ -69,6 +69,49 @@ export const evaluateCellCompute = (
   return (cache[key] = sum)
 }
 
+/**
+ * Adjusts cell references in a formula based on row and column offsets.
+ * e.g., adjustFormula("=A1+B1", 1, 0) -> "=A2+B2"
+ */
+export const adjustFormula = (formula: string, rOffset: number, cOffset: number): string => {
+  if (!isFormula(formula)) return formula
+
+  // Regular expression to find cell references like A1, $A1, A$1, $A$1
+  // Group 1: Column part (with optional $)
+  // Group 2: Row part (with optional $)
+  const refRegex = /(\$?[A-Z]+)(\$?[0-9]+)/g
+
+  return formula.replace(refRegex, (match, colPart: string, rowPart: string) => {
+    let newCol = colPart
+    let newRow = rowPart
+
+    // Handle row adjustment
+    if (!rowPart.startsWith('$')) {
+      const rowIdx = parseInt(rowPart, 10)
+      const adjustedRow = rowIdx + rOffset
+      // Rows in Excel are 1-indexed, ensure we don't go below 1
+      newRow = String(Math.max(1, adjustedRow))
+    }
+
+    // Handle column adjustment
+    if (!colPart.startsWith('$')) {
+      // Convert column letter to 0-indexed number
+      let col = 0
+      const letters = colPart.toUpperCase()
+      for (let i = 0; i < letters.length; i++) {
+        col = col * 26 + (letters.charCodeAt(i) - 64)
+      }
+      col -= 1 // 0-indexed
+
+      const adjustedCol = col + cOffset
+      // Ensure col doesn't go below 0
+      newCol = getColumnLetter(Math.max(0, adjustedCol))
+    }
+
+    return newCol + newRow
+  })
+}
+
 export const computeAllFormulas = (
   sheetData: any[][],
   cache: Record<string, number | string>,
@@ -95,5 +138,6 @@ export default {
   getColumnLetter,
   getMaxColsInData,
   evaluateCellCompute,
+  adjustFormula,
   computeAllFormulas,
 }
