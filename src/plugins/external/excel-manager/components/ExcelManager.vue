@@ -6,30 +6,31 @@ import SaveSuccessToast from './SaveSuccessToast.vue'
 import ExcelToolbar from './ExcelToolbar.vue'
 import ExcelTabs from './ExcelTabs.vue'
 import ExcelCell from './ExcelCell.vue'
+import { useWorkbook } from '../composables/useWorkbook'
+import { useSelection } from '../composables/useSelection'
+import { useAutofill } from '../composables/useAutofill'
 import {
   DEFAULT_COLS,
   DEFAULT_ROWS,
   computeAllFormulas,
   getColumnLetter,
   getMaxColsInData,
-  adjustFormula,
 } from '../scripts/excelCalc'
 
-interface SheetData {
-  name: string
-  data: any[][]
-}
-
 const fileInput = ref<HTMLInputElement | null>(null)
-const workbook = ref<XLSX.WorkBook | null>(null)
-const currentSheetIndex = ref(0)
-const fileName = ref('')
 const loading = ref(false)
 const containerRef = ref<HTMLElement | null>(null)
-const originalPath = ref<string | null>(null)
-const tempFilePath = ref<string | null>(null)
-const editableSheets = ref<SheetData[]>([])
-const isEditing = ref(false)
+const {
+  currentSheetIndex,
+  fileName,
+  originalPath,
+  tempFilePath,
+  editableSheets,
+  isEditing,
+  sheets,
+  currentSheetData,
+  loadFromFile,
+} = useWorkbook()
 const showSaveErrorDialog = ref(false)
 const saveErrorMessage = ref('')
 const showSaveSuccessToast = ref(false)
@@ -49,25 +50,6 @@ const displaySaveSuccess = (msg = '保存成功') => {
 const extraCols = ref(0)
 const extraRows = ref(0)
 
-const sheets = computed<SheetData[]>(() => {
-  if (!workbook.value) return []
-  return workbook.value.SheetNames.map(name => {
-    const sheet = workbook.value!.Sheets[name]
-    // header: 1 returns array of arrays
-    const data = XLSX.utils.sheet_to_json(sheet, { header: 1 }) as any[][]
-    return { name, data }
-  })
-})
-
-const currentSheetData = computed(() => {
-  if (isEditing.value && editableSheets.value.length) {
-    if (currentSheetIndex.value >= editableSheets.value.length) return []
-    return editableSheets.value[currentSheetIndex.value].data
-  }
-  if (!sheets.value.length || currentSheetIndex.value >= sheets.value.length) return []
-  return sheets.value[currentSheetIndex.value].data
-})
-
 const triggerFileSelect = () => {
   fileInput.value?.click()
 }
@@ -77,38 +59,13 @@ const handleFileChange = async (event: Event) => {
   if (!input.files || input.files.length === 0) return
 
   const file = input.files[0]
-  fileName.value = file.name
+  if (!file) return
   loading.value = true
 
   try {
-    const arrayBuffer = await file.arrayBuffer()
-    workbook.value = XLSX.read(arrayBuffer, { type: 'array' })
-    currentSheetIndex.value = 0
     extraCols.value = 0
     extraRows.value = 0
-
-    // 获取真实文件路径（Electron 特性），并拷贝到插件文件夹作为临时编辑文件
-    try {
-      // @ts-ignore
-      const path = await window.electron.getPathForFile(file)
-      if (path) {
-        originalPath.value = path
-        // 拷贝到插件临时目录
-        // 将目标目录放在插件目录下的 files 文件夹
-        // @ts-ignore
-        const res = await window.electron.copyFileToDir({ sourcePath: path, targetDir: 'src/plugins/external/excel-manager/files', preferredName: `tmp_${Date.now()}_${file.name}`, overwrite: false })
-        if (res && res.success) {
-          tempFilePath.value = res.filePath
-        }
-      }
-    } catch (err) {
-      console.warn('Could not determine original path or copy file:', err)
-    }
-
-    // 初始化可编辑副本
-    await nextTick()
-    editableSheets.value = JSON.parse(JSON.stringify(sheets.value))
-    isEditing.value = true
+    await loadFromFile(file)
   } catch (error) {
     console.error('Error reading excel file:', error)
     // You might want to show a notification here
@@ -120,357 +77,44 @@ const handleFileChange = async (event: Event) => {
 }
 
 const updateCell = (r: number, c: number, value: any) => {
-  if (!editableSheets.value[currentSheetIndex.value]) return
-  const sheet = editableSheets.value[currentSheetIndex.value].data
+  const sheet = editableSheets.value[currentSheetIndex.value]?.data
+  if (!sheet) return
   if (!sheet[r]) sheet[r] = []
   sheet[r][c] = value
 }
 
 const evaluatedCache = ref<Record<string, number | string>>({})
 
-const focusedCell = ref<{ r: number; c: number } | null>(null)
 const highlightedReferences = ref<Array<{ r: number; c: number; color: string }>>([])
 const activeReference = ref<{ r: number; c: number } | null>(null)
 
-// 多选区高亮辅助
-const isColActive = (col: number) => {
-  // 选区优先，其次单元格聚焦
-  if (selectionStart.value && selectionEnd.value) {
-    const cMin = Math.min(selectionStart.value.c, selectionEnd.value.c)
-    const cMax = Math.max(selectionStart.value.c, selectionEnd.value.c)
-    if (col >= cMin && col <= cMax) return true
-  }
-  return focusedCell.value?.c === col
-}
+const {
+  focusedCell,
+  selectionStart,
+  selectionEnd,
+  isSelecting,
+  selectionBoxStyle,
+  colHeaderLineStyle,
+  rowHeaderLineStyle,
+  isColActive,
+  isRowActive,
+  startSelection,
+  updateSelection,
+  endSelection,
+  updateSelectionBox,
+} = useSelection(containerRef)
 
-const isRowActive = (row: number) => {
-  if (selectionStart.value && selectionEnd.value) {
-    const rMin = Math.min(selectionStart.value.r, selectionEnd.value.r)
-    const rMax = Math.max(selectionStart.value.r, selectionEnd.value.r)
-    if (row >= rMin && row <= rMax) return true
-  }
-  return focusedCell.value?.r === row
-}
-
-const colHeaderLineStyle = ref<Record<string, string>>({ display: 'none' })
-const rowHeaderLineStyle = ref<Record<string, string>>({ display: 'none' })
-
-const updateHeaderLines = () => {
-  if (!selectionStart.value || !selectionEnd.value || !containerRef.value) {
-    colHeaderLineStyle.value = { display: 'none' }
-    rowHeaderLineStyle.value = { display: 'none' }
-    return
-  }
-
-  const cMin = Math.min(selectionStart.value.c, selectionEnd.value.c)
-  const cMax = Math.max(selectionStart.value.c, selectionEnd.value.c)
-  const rMin = Math.min(selectionStart.value.r, selectionEnd.value.r)
-  const rMax = Math.max(selectionStart.value.r, selectionEnd.value.r)
-
-  const container = containerRef.value
-  const containerRect = container.getBoundingClientRect()
-
-  // 获取列头范围
-  const colHeaderStart = container.querySelector(`th.col-header-cell:nth-child(${cMin + 2})`) as HTMLElement | null
-  const colHeaderEnd = container.querySelector(`th.col-header-cell:nth-child(${cMax + 2})`) as HTMLElement | null
-  
-  if (colHeaderStart && colHeaderEnd) {
-    const colStart = colHeaderStart.getBoundingClientRect()
-    const colEnd = colHeaderEnd.getBoundingClientRect()
-    const left = colStart.left - containerRect.left + container.scrollLeft
-    const width = colEnd.right - colStart.left
-    const height = colStart.height
-    
-    colHeaderLineStyle.value = {
-      display: 'block',
-      position: 'absolute',
-      left: `${left}px`,
-      top: '0px',
-      width: `${width}px`,
-      height: `${height}px`,
-      borderBottom: '2px solid #107c41',
-      boxSizing: 'border-box',
-      pointerEvents: 'none',
-      zIndex: '11',
-    }
-  } else {
-    colHeaderLineStyle.value = { display: 'none' }
-  }
-
-  // 获取行头范围
-  const tbody = container.querySelector('tbody')
-  if (tbody) {
-    const rows = Array.from(tbody.querySelectorAll('tr'))
-    let startElem: HTMLElement | null = null
-    let endElem: HTMLElement | null = null
-    
-    for (let i = 0; i < rows.length; i++) {
-      const rowNum = i + 1
-      if (rowNum === rMin + 1) startElem = rows[i].querySelector('td.row-header-cell') as HTMLElement
-      if (rowNum === rMax + 1) endElem = rows[i].querySelector('td.row-header-cell') as HTMLElement
-    }
-    
-    if (startElem && endElem) {
-      const rowStart = startElem.getBoundingClientRect()
-      const rowEnd = endElem.getBoundingClientRect()
-      const top = rowStart.top - containerRect.top + container.scrollTop
-      const height = rowEnd.bottom - rowStart.top
-      const width = rowStart.width
-      
-      rowHeaderLineStyle.value = {
-        display: 'block',
-        position: 'absolute',
-        left: '0px',
-        top: `${top}px`,
-        width: `${width}px`,
-        height: `${height}px`,
-        borderRight: '2px solid #107c41',
-        boxSizing: 'border-box',
-        pointerEvents: 'none',
-        zIndex: '11',
-      }
-    } else {
-      rowHeaderLineStyle.value = { display: 'none' }
-    }
-  } else {
-    rowHeaderLineStyle.value = { display: 'none' }
-  }
-}
-
-const selectionStart = ref<{ r: number; c: number } | null>(null)
-const selectionEnd = ref<{ r: number; c: number } | null>(null)
-const isSelecting = ref(false)
-
-const selectionBoxStyle = ref<Record<string, string>>({ display: 'none' })
-const autofillBoxStyle = ref<Record<string, string>>({ display: 'none' })
-
-// Autofill logic
-const isAutofilling = ref(false)
-const autofillEnd = ref<{ r: number; c: number } | null>(null)
-
-const startAutofill = (e: MouseEvent) => {
-  if (!selectionEnd.value) return
-  isAutofilling.value = true
-  autofillEnd.value = { ...selectionEnd.value }
-  
-  window.addEventListener('mousemove', handleAutofillDrag)
-  window.addEventListener('mouseup', stopAutofill)
-}
-
-const handleAutofillDrag = (e: MouseEvent) => {
-  if (!isAutofilling.value) return
-  
-  // Find cell under mouse
-  const target = document.elementFromPoint(e.clientX, e.clientY)
-  const cell = target?.closest('td.grid-cell') as HTMLElement | null
-  
-  if (cell) {
-    const r = parseInt(cell.getAttribute('data-r') || '-1')
-    const c = parseInt(cell.getAttribute('data-c') || '-1')
-    
-    if (r !== -1 && c !== -1) {
-      autofillEnd.value = { r, c }
-      updateAutofillBox()
-    }
-  }
-}
-
-const updateAutofillBox = () => {
-  if (!selectionStart.value || !selectionEnd.value || !autofillEnd.value || !containerRef.value) {
-    autofillBoxStyle.value = { display: 'none' }
-    return
-  }
-  
-  const rMin = Math.min(selectionStart.value.r, selectionEnd.value.r, autofillEnd.value.r)
-  const rMax = Math.max(selectionStart.value.r, selectionEnd.value.r, autofillEnd.value.r)
-  const cMin = Math.min(selectionStart.value.c, selectionEnd.value.c, autofillEnd.value.c)
-  const cMax = Math.max(selectionStart.value.c, selectionEnd.value.c, autofillEnd.value.c)
-
-  const container = containerRef.value
-  const containerRect = container.getBoundingClientRect()
-
-  const topLeft = container.querySelector(`td.grid-cell[data-r="${rMin}"][data-c="${cMin}"]`) as HTMLElement | null
-  const bottomRight = container.querySelector(`td.grid-cell[data-r="${rMax}"][data-c="${cMax}"]`) as HTMLElement | null
-  
-  if (!topLeft || !bottomRight) return
-
-  const tl = topLeft.getBoundingClientRect()
-  const br = bottomRight.getBoundingClientRect()
-
-  const top = tl.top - containerRect.top + container.scrollTop
-  const left = tl.left - containerRect.left + container.scrollLeft
-  const width = br.right - tl.left
-  const height = br.bottom - tl.top
-
-  autofillBoxStyle.value = {
-    display: 'block',
-    top: `${top}px`,
-    left: `${left}px`,
-    width: `${width}px`,
-    height: `${height}px`,
-    border: '1px dashed #107c41',
-    backgroundColor: 'rgba(16, 124, 65, 0.1)',
-    pointerEvents: 'none',
-    position: 'absolute',
-    zIndex: '5',
-  }
-}
-
-const stopAutofill = () => {
-  if (!isAutofilling.value) return
-  isAutofilling.value = false
-  autofillBoxStyle.value = { display: 'none' }
-  window.removeEventListener('mousemove', handleAutofillDrag)
-  window.removeEventListener('mouseup', stopAutofill)
-  
-  applyAutofill()
-}
-
-const applyAutofill = () => {
-  if (!selectionStart.value || !selectionEnd.value || !autofillEnd.value) return
-  
-  const rStart = selectionStart.value.r
-  const cStart = selectionStart.value.c
-  const rEnd = selectionEnd.value.r
-  const cEnd = selectionEnd.value.c
-  
-  const targetR = autofillEnd.value.r
-  const targetC = autofillEnd.value.c
-
-  // Determine direction: we only fill in one direction at a time (simplified)
-  // or we fill the rectangular area. Let's start with rectangular area.
-  
-  const minR = Math.min(rStart, rEnd)
-  const maxR = Math.max(rStart, rEnd)
-  const minC = Math.min(cStart, cEnd)
-  const maxC = Math.max(cStart, cEnd)
-
-  // Source range size
-  const rSize = maxR - minR + 1
-  const cSize = maxC - minC + 1
-
-  // Final range covers both source and target
-  const finalMinR = Math.min(minR, targetR)
-  const finalMaxR = Math.max(maxR, targetR)
-  const finalMinC = Math.min(minC, targetC)
-  const finalMaxC = Math.max(maxC, targetC)
-
-  const sheet = editableSheets.value[currentSheetIndex.value].data
-
-  for (let r = finalMinR; r <= finalMaxR; r++) {
-    for (let c = finalMinC; c <= finalMaxC; c++) {
-      // Skip cells already in the source selection
-      if (r >= minR && r <= maxR && c >= minC && c <= maxC) continue
-
-      // Map (r, c) to a cell within the source range
-      // Use modulo for tiling if filling multiple patterns (common in Excel)
-      const sourceR = minR + ((r - minR) % rSize + rSize) % rSize
-      const sourceC = minC + ((c - minC) % cSize + cSize) % cSize
-
-      const sourceValue = sheet[sourceR]?.[sourceC]
-      if (sourceValue === undefined) continue
-
-      const rOffset = r - sourceR
-      const cOffset = c - sourceC
-
-      let newValue = sourceValue
-      if (typeof sourceValue === 'string' && sourceValue.startsWith('=')) {
-        newValue = adjustFormula(sourceValue, rOffset, cOffset)
-      } else if (typeof sourceValue === 'number') {
-        // Option: simple linear increment? 
-        // For now, just copy the value. Simple copy is base behavior.
-        newValue = sourceValue
-      }
-
-      if (!sheet[r]) sheet[r] = []
-      sheet[r][c] = newValue
-    }
-  }
-
-  // Trigger calculation and update
-  const totalRowsCount = Math.max(sheet.length, DEFAULT_ROWS) + extraRows.value
-  const totalColsCount = Math.max(getMaxColsInData(sheet), DEFAULT_COLS) + extraCols.value
-  computeAllFormulas(sheet, evaluatedCache.value, totalRowsCount, totalColsCount)
-  evaluatedCache.value = { ...evaluatedCache.value }
-  
-  // Update selection to the new filled area
-  selectionEnd.value = { r: targetR, c: targetC }
-  nextTick(() => updateSelectionBox())
-}
-
-const updateSelectionBox = () => {
-  if (!selectionStart.value || !selectionEnd.value || !containerRef.value) {
-    selectionBoxStyle.value = { display: 'none' }
-    return
-  }
-  const rMin = Math.min(selectionStart.value.r, selectionEnd.value.r)
-  const rMax = Math.max(selectionStart.value.r, selectionEnd.value.r)
-  const cMin = Math.min(selectionStart.value.c, selectionEnd.value.c)
-  const cMax = Math.max(selectionStart.value.c, selectionEnd.value.c)
-
-  const container = containerRef.value
-  const containerRect = container.getBoundingClientRect()
-
-  // find top-left cell and bottom-right cell DOM nodes
-  const topLeft = container.querySelector(`td.grid-cell[data-r="${rMin}"][data-c="${cMin}"]`) as HTMLElement | null
-  const bottomRight = container.querySelector(`td.grid-cell[data-r="${rMax}"][data-c="${cMax}"]`) as HTMLElement | null
-  if (!topLeft || !bottomRight) {
-    selectionBoxStyle.value = { display: 'none' }
-    return
-  }
-
-  const tl = topLeft.getBoundingClientRect()
-  const br = bottomRight.getBoundingClientRect()
-
-  const top = tl.top - containerRect.top + container.scrollTop
-  const left = tl.left - containerRect.left + container.scrollLeft
-  const width = br.right - tl.left
-  const height = br.bottom - tl.top
-
-  selectionBoxStyle.value = {
-    display: 'block',
-    top: `${top}px`,
-    left: `${left}px`,
-    width: `${width}px`,
-    height: `${height}px`,
-  }
-
-  // 更新行列头线
-  updateHeaderLines()
-}
-
-const startSelection = (r: number, c: number) => {
-  isSelecting.value = true
-  selectionStart.value = { r, c }
-  selectionEnd.value = { r, c }
-  // When starting selection, also focus that cell
-  // But don't force it if we are just clicking to select a range
-  nextTick(() => updateSelectionBox())
-}
-
-
-// requestAnimationFrame 节流优化
-let rafId: number | null = null
-let pendingSelection: { r: number; c: number } | null = null
-const updateSelection = (r: number, c: number) => {
-  if (!isSelecting.value) return
-  pendingSelection = { r, c }
-  if (rafId == null) {
-    rafId = requestAnimationFrame(() => {
-      if (pendingSelection) {
-        selectionEnd.value = pendingSelection
-        updateSelectionBox()
-      }
-      rafId = null
-    })
-  }
-}
-
-const endSelection = () => {
-  isSelecting.value = false
-  nextTick(() => updateSelectionBox())
-  nextTick(() => updateHeaderLines())
-}
+const { autofillBoxStyle, startAutofill } = useAutofill({
+  containerRef,
+  selectionStart,
+  selectionEnd,
+  editableSheets,
+  currentSheetIndex,
+  evaluatedCache,
+  extraRows,
+  extraCols,
+  updateSelectionBox,
+})
 
 const handleCellUpdate = (r: number, c: number, val: any) => {
   updateCell(r, c, val)

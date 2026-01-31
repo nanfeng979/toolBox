@@ -1,8 +1,5 @@
 <script setup lang="ts">
-interface SheetData {
-  name: string
-  data: any[][]
-}
+import type { SheetData } from '../types'
 
 defineProps<{
   sheets: SheetData[]
