@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, nextTick } from 'vue'
+import { ref, computed, onMounted, onUnmounted, nextTick } from 'vue'
 import * as XLSX from 'xlsx'
 import SaveErrorDialog from './SaveErrorDialog.vue'
 import SaveSuccessToast from './SaveSuccessToast.vue'
@@ -125,6 +125,95 @@ const updateCell = (r: number, c: number, value: any) => {
 const evaluatedCache = ref<Record<string, number | string>>({})
 
 const focusedCell = ref<{ r: number; c: number } | null>(null)
+
+const selectionStart = ref<{ r: number; c: number } | null>(null)
+const selectionEnd = ref<{ r: number; c: number } | null>(null)
+const isSelecting = ref(false)
+
+const selectionBoxStyle = ref<Record<string, string>>({ display: 'none' })
+
+const updateSelectionBox = () => {
+  if (!selectionStart.value || !selectionEnd.value || !containerRef.value) {
+    selectionBoxStyle.value = { display: 'none' }
+    return
+  }
+  const rMin = Math.min(selectionStart.value.r, selectionEnd.value.r)
+  const rMax = Math.max(selectionStart.value.r, selectionEnd.value.r)
+  const cMin = Math.min(selectionStart.value.c, selectionEnd.value.c)
+  const cMax = Math.max(selectionStart.value.c, selectionEnd.value.c)
+
+  const container = containerRef.value
+  const containerRect = container.getBoundingClientRect()
+
+  // find top-left cell and bottom-right cell DOM nodes
+  const topLeft = container.querySelector(`td.grid-cell[data-r="${rMin}"][data-c="${cMin}"]`) as HTMLElement | null
+  const bottomRight = container.querySelector(`td.grid-cell[data-r="${rMax}"][data-c="${cMax}"]`) as HTMLElement | null
+  if (!topLeft || !bottomRight) {
+    selectionBoxStyle.value = { display: 'none' }
+    return
+  }
+
+  const tl = topLeft.getBoundingClientRect()
+  const br = bottomRight.getBoundingClientRect()
+
+  const top = tl.top - containerRect.top + container.scrollTop
+  const left = tl.left - containerRect.left + container.scrollLeft
+  const width = br.right - tl.left
+  const height = br.bottom - tl.top
+
+  selectionBoxStyle.value = {
+    display: 'block',
+    top: `${top}px`,
+    left: `${left}px`,
+    width: `${width}px`,
+    height: `${height}px`,
+  }
+}
+
+const startSelection = (r: number, c: number) => {
+  isSelecting.value = true
+  selectionStart.value = { r, c }
+  selectionEnd.value = { r, c }
+  // When starting selection, also focus that cell
+  // But don't force it if we are just clicking to select a range
+  nextTick(() => updateSelectionBox())
+}
+
+const updateSelection = (r: number, c: number) => {
+  if (isSelecting.value) {
+    selectionEnd.value = { r, c }
+    nextTick(() => updateSelectionBox())
+  }
+}
+
+const endSelection = () => {
+  isSelecting.value = false
+  nextTick(() => updateSelectionBox())
+}
+
+const isCellSelected = (r: number, c: number) => {
+  if (!selectionStart.value || !selectionEnd.value) return false
+  const rMin = Math.min(selectionStart.value.r, selectionEnd.value.r)
+  const rMax = Math.max(selectionStart.value.r, selectionEnd.value.r)
+  const cMin = Math.min(selectionStart.value.c, selectionEnd.value.c)
+  const cMax = Math.max(selectionStart.value.c, selectionEnd.value.c)
+  return r >= rMin && r <= rMax && c >= cMin && c <= cMax
+}
+
+const getCellSelectionBorder = (r: number, c: number) => {
+  if (!selectionStart.value || !selectionEnd.value) return {}
+  const rMin = Math.min(selectionStart.value.r, selectionEnd.value.r)
+  const rMax = Math.max(selectionStart.value.r, selectionEnd.value.r)
+  const cMin = Math.min(selectionStart.value.c, selectionEnd.value.c)
+  const cMax = Math.max(selectionStart.value.c, selectionEnd.value.c)
+  if (!(r >= rMin && r <= rMax && c >= cMin && c <= cMax)) return {}
+  return {
+    'selected-top': r === rMin,
+    'selected-bottom': r === rMax,
+    'selected-left': c === cMin,
+    'selected-right': c === cMax,
+  }
+}
 
 const onCellFocus = (e: Event, r: number, c: number) => {
   focusedCell.value = { r, c }
@@ -252,11 +341,16 @@ const saveAs = async () => {
 const maxColsInData = computed(() => getMaxColsInData(currentSheetData.value))
 
 const totalCols = computed(() => {
-  return Math.max(maxColsInData.value, DEFAULT_COLS) + extraCols.value
+  const base = Math.max(maxColsInData.value || 0, Number(DEFAULT_COLS || 0)) + Number(extraCols.value || 0)
+  if (!Number.isFinite(base) || base < 0) return DEFAULT_COLS
+  // bound to reasonable maximum to avoid render list issues
+  return Math.min(1000, Math.max(0, Math.floor(base)))
 })
 
 const totalRows = computed(() => {
-  return Math.max(currentSheetData.value.length, DEFAULT_ROWS) + extraRows.value
+  const base = Math.max(currentSheetData.value.length || 0, Number(DEFAULT_ROWS || 0)) + Number(extraRows.value || 0)
+  if (!Number.isFinite(base) || base < 0) return DEFAULT_ROWS
+  return Math.min(5000, Math.max(0, Math.floor(base)))
 })
 
 const handleScroll = (e: Event) => {
@@ -319,6 +413,7 @@ const handleScroll = (e: Event) => {
 }
 
 onMounted(() => {
+  window.addEventListener('mouseup', endSelection)
   if (containerRef.value) {
     const { clientWidth, clientHeight } = containerRef.value
     // Initial calculation to fill the screen if needed
@@ -329,6 +424,10 @@ onMounted(() => {
     if (neededCols > DEFAULT_COLS) extraCols.value = neededCols - DEFAULT_COLS
     if (neededRows > DEFAULT_ROWS) extraRows.value = neededRows - DEFAULT_ROWS
   }
+})
+
+onUnmounted(() => {
+  window.removeEventListener('mouseup', endSelection)
 })
 </script>
 
@@ -356,6 +455,7 @@ onMounted(() => {
 
     <div class="excel-preview__container" v-if="sheets.length > 0">
       <div ref="containerRef" class="excel-grid-wrapper" @scroll="handleScroll">
+        <div class="selection-overlay" :style="selectionBoxStyle"></div>
         <table class="excel-grid">
           <thead>
             <tr>
@@ -369,7 +469,17 @@ onMounted(() => {
             <tr v-for="rIndex in totalRows" :key="rIndex">
               <td class="row-header-cell">{{ rIndex }}</td>
               <td v-for="cIndex in totalCols" :key="cIndex" class="grid-cell" 
-                  :class="{ 'empty': !editableSheets[currentSheetIndex]?.data?.[rIndex-1]?.[cIndex-1] }">
+                  :class="{
+                    'empty': !editableSheets[currentSheetIndex]?.data?.[rIndex-1]?.[cIndex-1],
+                    'cell-focused': focusedCell && focusedCell.r === (rIndex-1) && focusedCell.c === (cIndex-1),
+                    'selected': isCellSelected(rIndex-1, cIndex-1),
+                    ...getCellSelectionBorder(rIndex-1, cIndex-1)
+                  }"
+                  @mousedown="startSelection(rIndex-1, cIndex-1)"
+                  @mouseenter="updateSelection(rIndex-1, cIndex-1)"
+                  :data-r="rIndex-1"
+                  :data-c="cIndex-1"
+              >
                 <div
                   contenteditable="true"
                   @focus="(e) => onCellFocus(e, rIndex-1, cIndex-1)"
@@ -497,6 +607,7 @@ onMounted(() => {
   min-width: 100%;
   font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
   font-size: 13px;
+  user-select: none; /* Prevent text selection while dragging cells */
 }
 
 .col-header-cell {
@@ -534,7 +645,7 @@ onMounted(() => {
 
 .grid-cell {
   border: 1px solid #e1e3e6;
-  padding: 4px 8px;
+  padding: 0;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -543,8 +654,50 @@ onMounted(() => {
   color: #000;
 }
 
+
 .grid-cell.empty {
   color: transparent;
+}
+
+.grid-cell.selected {
+  background-color: rgba(16, 124, 65, 0.1); /* Light Excel green */
+}
+
+/* 选区外边框：绿色，2px，优先级高于普通边框 */
+.selection-overlay {
+  position: absolute;
+  pointer-events: none;
+  border: 2px solid #107c41;
+  box-sizing: border-box;
+  border-radius: 2px;
+  z-index: 10;
+  display: none;
+}
+
+.selection-overlay[style*="display: block"] {
+  display: block;
+}
+
+/* Focused cell highlight: green inner border, doesn't affect layout */
+.grid-cell.cell-focused {
+  position: relative;
+  background-color: #fff; /* Ensure focused cell is white even if selected */
+  z-index: 5;
+}
+
+/* Ensure contenteditable fills cell so clicking anywhere activates it */
+.grid-cell > div[contenteditable] {
+  display: block;
+  width: 100%;
+  height: 100%;
+  box-sizing: border-box;
+  outline: none;
+  padding: 4px 8px;
+  min-height: 24px;
+}
+
+.grid-cell.cell-focused > div[contenteditable] {
+  user-select: text; /* Allow text selection inside the focused cell */
 }
 
 /* Sheet Tabs */
