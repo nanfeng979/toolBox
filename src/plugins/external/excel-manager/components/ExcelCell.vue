@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, inject, watch } from 'vue'
+import { ref, computed, inject, watch, nextTick } from 'vue'
 
 const props = defineProps<{
   r: number
@@ -14,6 +14,7 @@ const emits = defineEmits(['update'])
 const context = inject<any>('excel-context')
 
 const cellRef = ref<HTMLElement | null>(null)
+const isEditing = ref(false)
 
 // 内部计算：是否获取焦点
 const isFocused = computed(() => {
@@ -52,6 +53,8 @@ const borderClasses = computed(() => {
 
 const onMousedown = () => {
   context.startSelection(props.r, props.c)
+  // mark focused cell on single click but do not enter edit mode
+  context.focusedCell.value = { r: props.r, c: props.c }
 }
 
 const onMouseenter = () => {
@@ -59,9 +62,9 @@ const onMouseenter = () => {
 }
 
 const onFocus = () => {
+  // Keep focusedCell updated. Only show raw value when actually editing.
   context.focusedCell.value = { r: props.r, c: props.c }
-  if (cellRef.value) {
-    // 获得焦点时显示原始值（如公式）
+  if (isEditing.value && cellRef.value) {
     const raw = props.value == null ? '' : String(props.value)
     cellRef.value.innerText = raw
   }
@@ -72,6 +75,8 @@ const onBlur = () => {
     const val = cellRef.value.innerText
     // 通知父组件更新数据
     emits('update', props.r, props.c, val)
+    // exit edit mode
+    isEditing.value = false
     context.focusedCell.value = null
     // 失焦时恢复显示计算后的值
     cellRef.value.innerText = String(props.displayValue)
@@ -82,6 +87,25 @@ const onKeydown = (e: KeyboardEvent) => {
   if (e.key === 'Enter') {
     e.preventDefault()
     cellRef.value?.blur()
+  }
+}
+
+const onDblclick = async () => {
+  // Enter edit mode on double click
+  isEditing.value = true
+  // ensure focus and show raw value
+  await nextTick()
+  if (cellRef.value) {
+    const raw = props.value == null ? '' : String(props.value)
+    cellRef.value.innerText = raw
+    cellRef.value.focus()
+    // place caret at end
+    const range = document.createRange()
+    range.selectNodeContents(cellRef.value)
+    range.collapse(false)
+    const sel = window.getSelection()
+    sel?.removeAllRanges()
+    sel?.addRange(range)
   }
 }
 
@@ -106,12 +130,13 @@ watch(() => props.displayValue, (newDisplay) => {
       :data-r="r"
       :data-c="c"
   >
-    <div
+      <div
       ref="cellRef"
-      contenteditable="true"
+      :contenteditable="isEditing"
       @focus="onFocus"
       @blur="onBlur"
       @keydown="onKeydown"
+      @dblclick.stop.prevent="onDblclick"
     >
       {{ displayValue }}
     </div>
