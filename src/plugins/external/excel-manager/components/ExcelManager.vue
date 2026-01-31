@@ -132,6 +132,111 @@ const focusedCell = ref<{ r: number; c: number } | null>(null)
 const highlightedReferences = ref<Array<{ r: number; c: number; color: string }>>([])
 const activeReference = ref<{ r: number; c: number } | null>(null)
 
+// 多选区高亮辅助
+const isColActive = (col: number) => {
+  // 选区优先，其次单元格聚焦
+  if (selectionStart.value && selectionEnd.value) {
+    const cMin = Math.min(selectionStart.value.c, selectionEnd.value.c)
+    const cMax = Math.max(selectionStart.value.c, selectionEnd.value.c)
+    if (col >= cMin && col <= cMax) return true
+  }
+  return focusedCell.value?.c === col
+}
+
+const isRowActive = (row: number) => {
+  if (selectionStart.value && selectionEnd.value) {
+    const rMin = Math.min(selectionStart.value.r, selectionEnd.value.r)
+    const rMax = Math.max(selectionStart.value.r, selectionEnd.value.r)
+    if (row >= rMin && row <= rMax) return true
+  }
+  return focusedCell.value?.r === row
+}
+
+const colHeaderLineStyle = ref<Record<string, string>>({ display: 'none' })
+const rowHeaderLineStyle = ref<Record<string, string>>({ display: 'none' })
+
+const updateHeaderLines = () => {
+  if (!selectionStart.value || !selectionEnd.value || !containerRef.value) {
+    colHeaderLineStyle.value = { display: 'none' }
+    rowHeaderLineStyle.value = { display: 'none' }
+    return
+  }
+
+  const cMin = Math.min(selectionStart.value.c, selectionEnd.value.c)
+  const cMax = Math.max(selectionStart.value.c, selectionEnd.value.c)
+  const rMin = Math.min(selectionStart.value.r, selectionEnd.value.r)
+  const rMax = Math.max(selectionStart.value.r, selectionEnd.value.r)
+
+  const container = containerRef.value
+  const containerRect = container.getBoundingClientRect()
+
+  // 获取列头范围
+  const colHeaderStart = container.querySelector(`th.col-header-cell:nth-child(${cMin + 2})`) as HTMLElement | null
+  const colHeaderEnd = container.querySelector(`th.col-header-cell:nth-child(${cMax + 2})`) as HTMLElement | null
+  
+  if (colHeaderStart && colHeaderEnd) {
+    const colStart = colHeaderStart.getBoundingClientRect()
+    const colEnd = colHeaderEnd.getBoundingClientRect()
+    const left = colStart.left - containerRect.left + container.scrollLeft
+    const width = colEnd.right - colStart.left
+    const height = colStart.height
+    
+    colHeaderLineStyle.value = {
+      display: 'block',
+      position: 'absolute',
+      left: `${left}px`,
+      top: '0px',
+      width: `${width}px`,
+      height: `${height}px`,
+      borderBottom: '2px solid #107c41',
+      boxSizing: 'border-box',
+      pointerEvents: 'none',
+      zIndex: '11',
+    }
+  } else {
+    colHeaderLineStyle.value = { display: 'none' }
+  }
+
+  // 获取行头范围
+  const tbody = container.querySelector('tbody')
+  if (tbody) {
+    const rows = Array.from(tbody.querySelectorAll('tr'))
+    let startElem: HTMLElement | null = null
+    let endElem: HTMLElement | null = null
+    
+    for (let i = 0; i < rows.length; i++) {
+      const rowNum = i + 1
+      if (rowNum === rMin + 1) startElem = rows[i].querySelector('td.row-header-cell') as HTMLElement
+      if (rowNum === rMax + 1) endElem = rows[i].querySelector('td.row-header-cell') as HTMLElement
+    }
+    
+    if (startElem && endElem) {
+      const rowStart = startElem.getBoundingClientRect()
+      const rowEnd = endElem.getBoundingClientRect()
+      const top = rowStart.top - containerRect.top + container.scrollTop
+      const height = rowEnd.bottom - rowStart.top
+      const width = rowStart.width
+      
+      rowHeaderLineStyle.value = {
+        display: 'block',
+        position: 'absolute',
+        left: '0px',
+        top: `${top}px`,
+        width: `${width}px`,
+        height: `${height}px`,
+        borderRight: '2px solid #107c41',
+        boxSizing: 'border-box',
+        pointerEvents: 'none',
+        zIndex: '11',
+      }
+    } else {
+      rowHeaderLineStyle.value = { display: 'none' }
+    }
+  } else {
+    rowHeaderLineStyle.value = { display: 'none' }
+  }
+}
+
 const selectionStart = ref<{ r: number; c: number } | null>(null)
 const selectionEnd = ref<{ r: number; c: number } | null>(null)
 const isSelecting = ref(false)
@@ -329,6 +434,9 @@ const updateSelectionBox = () => {
     width: `${width}px`,
     height: `${height}px`,
   }
+
+  // 更新行列头线
+  updateHeaderLines()
 }
 
 const startSelection = (r: number, c: number) => {
@@ -361,6 +469,7 @@ const updateSelection = (r: number, c: number) => {
 const endSelection = () => {
   isSelecting.value = false
   nextTick(() => updateSelectionBox())
+  nextTick(() => updateHeaderLines())
 }
 
 const handleCellUpdate = (r: number, c: number, val: any) => {
@@ -601,18 +710,21 @@ onUnmounted(() => {
           <div class="fill-handle" @mousedown.stop="startAutofill"></div>
         </div>
         <div class="autofill-overlay" :style="autofillBoxStyle"></div>
+        <div class="col-header-line" :style="colHeaderLineStyle"></div>
+        <div class="row-header-line" :style="rowHeaderLineStyle"></div>
         <table class="excel-grid">
           <thead>
             <tr>
               <th class="row-header-cell corner"></th>
-              <th v-for="c in totalCols" :key="c" class="col-header-cell">
+              <th v-for="c in totalCols" :key="c" class="col-header-cell"
+                  :class="{ 'active': isColActive(c - 1) }">
                 {{ getColumnLetter(c - 1) }}
               </th>
             </tr>
           </thead>
           <tbody>
             <tr v-for="rIndex in totalRows" :key="rIndex">
-              <td class="row-header-cell">{{ rIndex }}</td>
+              <td class="row-header-cell" :class="{ 'active': isRowActive(rIndex - 1) }">{{ rIndex }}</td>
               <ExcelCell 
                 v-for="cIndex in totalCols" 
                 :key="cIndex"
@@ -713,6 +825,11 @@ onUnmounted(() => {
   box-shadow: 0 1px 0 #d4d4d4; /* Fix sticky border glitch */
 }
 
+.col-header-cell.active {
+  color: #107c41;
+  background: #e7f1ec;
+}
+
 .row-header-cell {
   background: #f8f9fa;
   border: 1px solid #d4d4d4;
@@ -724,6 +841,11 @@ onUnmounted(() => {
   position: sticky;
   left: 0;
   z-index: 10;
+}
+
+.row-header-cell.active {
+  color: #107c41;
+  background-color: #e7f1ec;
 }
 
 .row-header-cell.corner {
@@ -758,5 +880,12 @@ onUnmounted(() => {
 
 .selection-overlay[style*="display: block"] {
   display: block;
+}
+
+.col-header-line,
+.row-header-line {
+  position: absolute;
+  pointer-events: none;
+  box-sizing: border-box;
 }
 </style>
