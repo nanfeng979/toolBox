@@ -1,0 +1,82 @@
+/* Keeping consistent with the reference component */
+.feature-wrap {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  color: var(--vscode-foreground);
+  height: 100%;
+  overflow: hidden;
+}
+
+.empty-state {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--vscode-descriptionForeground);
+  border: 1px dashed var(--vscode-panel-border);
+  border-radius: 6px;
+}
+
+/* Excel Style Rendering */
+.excel-preview__container {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--vscode-panel-border);
+  background: #fff; /* Force white background for Excel look */
+  color: #000;      /* Force black text */
+}
+
+.excel-grid-wrapper {
+  flex: 1;
+  overflow: auto;
+  position: relative;
+}
+
+.excel-grid {
+  border-collapse: collapse;
+  table-layout: fixed;
+  min-width: 100%;
+  font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+  font-size: 13px;
+  user-select: none; /* Prevent text selection while dragging cells */
+}
+
+/* 选区外边框：绿色，2px，优先级高于普通边框 */
+.selection-overlay {
+  position: absolute;
+  pointer-events: none;
+  border: 2px solid #107c41;
+  box-sizing: border-box;
+  border-radius: 2px;
+  z-index: 100; /* Increased z-index */
+  display: none;
+}
+
+.fill-handle {
+  position: absolute;
+  right: -4px;
+  bottom: -4px;
+  width: 8px;
+  height: 8px;
+  background-color: #107c41;
+  border: 1px solid white;
+  cursor: crosshair;
+  pointer-events: auto;
+  border-radius: 1px;
+}
+
+.selection-overlay[style*="display: block"] {
+  display: block;
+}
+
+.col-header-line,
+.row-header-line {
+  position: absolute;
+  pointer-events: none;
+  box-sizing: border-box;
+}
