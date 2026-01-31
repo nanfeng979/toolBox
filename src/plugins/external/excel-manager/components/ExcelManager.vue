@@ -694,6 +694,7 @@ onUnmounted(() => {
   outline: none;
   padding: 4px 8px;
   min-height: 24px;
+  caret-color: #000;
 }
 
 .grid-cell.cell-focused > div[contenteditable] {
