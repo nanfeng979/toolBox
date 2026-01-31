@@ -3,6 +3,9 @@ import { ref, computed, onMounted, onUnmounted, nextTick } from 'vue'
 import * as XLSX from 'xlsx'
 import SaveErrorDialog from './SaveErrorDialog.vue'
 import SaveSuccessToast from './SaveSuccessToast.vue'
+import ExcelToolbar from './ExcelToolbar.vue'
+import ExcelTabs from './ExcelTabs.vue'
+import ExcelCell from './ExcelCell.vue'
 import {
   DEFAULT_COLS,
   DEFAULT_ROWS,
@@ -433,25 +436,20 @@ onUnmounted(() => {
 
 <template>
   <div class="feature-wrap">
-    <div class="controls">
-      <button class="btn primary" @click="triggerFileSelect">
-        <span class="icon">📂</span> 打开 Excel 文件
-      </button>
-      <button :class="['btn', { primary: isEditing }]" :disabled="!isEditing" @click="saveToOriginal">
-        💾 保存
-      </button>
-      <button class="btn" :disabled="!isEditing" @click="saveAs">
-        另存为
-      </button>
-      <span v-if="fileName" class="file-name">{{ fileName }}</span>
-      <input 
-        ref="fileInput"
-        type="file" 
-        accept=".xlsx, .xls, .csv" 
-        style="display: none" 
-        @change="handleFileChange"
-      />
-    </div>
+    <ExcelToolbar 
+      :file-name="fileName"
+      :is-editing="isEditing"
+      @open="triggerFileSelect"
+      @save="saveToOriginal"
+      @save-as="saveAs"
+    />
+    <input 
+      ref="fileInput"
+      type="file" 
+      accept=".xlsx, .xls, .csv" 
+      style="display: none" 
+      @change="handleFileChange"
+    />
 
     <div class="excel-preview__container" v-if="sheets.length > 0">
       <div ref="containerRef" class="excel-grid-wrapper" @scroll="handleScroll">
@@ -468,44 +466,32 @@ onUnmounted(() => {
           <tbody>
             <tr v-for="rIndex in totalRows" :key="rIndex">
               <td class="row-header-cell">{{ rIndex }}</td>
-              <td v-for="cIndex in totalCols" :key="cIndex" class="grid-cell" 
-                  :class="{
-                    'empty': !editableSheets[currentSheetIndex]?.data?.[rIndex-1]?.[cIndex-1],
-                    'cell-focused': focusedCell && focusedCell.r === (rIndex-1) && focusedCell.c === (cIndex-1),
-                    'selected': isCellSelected(rIndex-1, cIndex-1),
-                    ...getCellSelectionBorder(rIndex-1, cIndex-1)
-                  }"
-                  @mousedown="startSelection(rIndex-1, cIndex-1)"
-                  @mouseenter="updateSelection(rIndex-1, cIndex-1)"
-                  :data-r="rIndex-1"
-                  :data-c="cIndex-1"
-              >
-                <div
-                  contenteditable="true"
-                  @focus="(e) => onCellFocus(e, rIndex-1, cIndex-1)"
-                  @blur="(e) => onCellBlur(e, rIndex-1, cIndex-1)"
-                  @input="(e) => updateCell(rIndex-1, cIndex-1, (e.target as HTMLElement).innerText)"
-                  @keydown="(e) => onCellKeydown(e, rIndex-1, cIndex-1)"
-                >
-                  {{ getDisplayValue(rIndex-1, cIndex-1) }}
-                </div>
-              </td>
+              <ExcelCell 
+                v-for="cIndex in totalCols" 
+                :key="cIndex"
+                :r="rIndex-1"
+                :c="cIndex-1"
+                :value="editableSheets[currentSheetIndex]?.data?.[rIndex-1]?.[cIndex-1]"
+                :display-value="getDisplayValue(rIndex-1, cIndex-1)"
+                :is-focused="!!(focusedCell && focusedCell.r === (rIndex-1) && focusedCell.c === (cIndex-1))"
+                :is-selected="isCellSelected(rIndex-1, cIndex-1)"
+                :border-classes="getCellSelectionBorder(rIndex-1, cIndex-1)"
+                @focus="onCellFocus"
+                @blur="onCellBlur"
+                @input="updateCell"
+                @keydown="onCellKeydown"
+                @mousedown="startSelection"
+                @mouseenter="updateSelection"
+              />
             </tr>
           </tbody>
         </table>
       </div>
 
-      <div class="sheet-tabs">
-        <div 
-          v-for="(sheet, index) in sheets" 
-          :key="sheet.name"
-          class="sheet-tab"
-          :class="{ active: currentSheetIndex === index }"
-          @click="currentSheetIndex = index"
-        >
-          {{ sheet.name }}
-        </div>
-      </div>
+      <ExcelTabs 
+        :sheets="sheets"
+        v-model="currentSheetIndex"
+      />
     </div>
     
     <div v-else class="empty-state">
@@ -536,42 +522,6 @@ onUnmounted(() => {
   color: var(--vscode-foreground);
   height: 100%;
   overflow: hidden;
-}
-
-.controls {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  padding-bottom: 8px;
-  border-bottom: 1px solid var(--vscode-panel-border);
-}
-
-.btn {
-  background: var(--vscode-button-secondaryBackground);
-  border: 1px solid var(--vscode-panel-border);
-  color: var(--vscode-foreground);
-  padding: 6px 12px;
-  border-radius: 6px;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 13px;
-}
-
-.btn.primary {
-  background: #107c41; /* Excel green */
-  color: white;
-  border-color: #107c41;
-}
-
-.btn.primary:hover {
-  background: #0c5e31;
-}
-
-.file-name {
-  font-size: 12px;
-  color: var(--vscode-descriptionForeground);
 }
 
 .empty-state {
@@ -643,26 +593,6 @@ onUnmounted(() => {
   left: 0;
 }
 
-.grid-cell {
-  border: 1px solid #e1e3e6;
-  padding: 0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  min-width: 80px;
-  max-width: 300px;
-  color: #000;
-}
-
-
-.grid-cell.empty {
-  color: transparent;
-}
-
-.grid-cell.selected {
-  background-color: rgba(16, 124, 65, 0.1); /* Light Excel green */
-}
-
 /* 选区外边框：绿色，2px，优先级高于普通边框 */
 .selection-overlay {
   position: absolute;
@@ -676,64 +606,5 @@ onUnmounted(() => {
 
 .selection-overlay[style*="display: block"] {
   display: block;
-}
-
-/* Focused cell highlight: green inner border, doesn't affect layout */
-.grid-cell.cell-focused {
-  position: relative;
-  background-color: #fff; /* Ensure focused cell is white even if selected */
-  z-index: 5;
-}
-
-/* Ensure contenteditable fills cell so clicking anywhere activates it */
-.grid-cell > div[contenteditable] {
-  display: block;
-  width: 100%;
-  height: 100%;
-  box-sizing: border-box;
-  outline: none;
-  padding: 4px 8px;
-  min-height: 24px;
-  caret-color: #000;
-}
-
-.grid-cell.cell-focused > div[contenteditable] {
-  user-select: text; /* Allow text selection inside the focused cell */
-}
-
-/* Sheet Tabs */
-.sheet-tabs {
-  display: flex;
-  background: #f0f0f0;
-  border-top: 1px solid #d4d4d4;
-  padding: 2px 4px 0;
-  overflow-x: auto;
-  gap: 2px;
-}
-
-.sheet-tab {
-  padding: 6px 16px;
-  font-size: 12px;
-  cursor: pointer;
-  background: transparent;
-  border: 1px solid transparent;
-  border-bottom: none;
-  border-radius: 4px 4px 0 0;
-  color: #444;
-  position: relative;
-  top: 1px;
-}
-
-.sheet-tab:hover {
-  background: #e0e0e0;
-}
-
-.sheet-tab.active {
-  background: #fff;
-  border-color: #d4d4d4;
-  color: #107c41; /* Excel Green */
-  font-weight: 600;
-  box-shadow: 0 2px 0 #fff; /* Cover bottom border */
-  z-index: 2;
 }
 </style>
