@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted, nextTick } from 'vue'
+import { ref, computed, onMounted, onUnmounted, nextTick, provide } from 'vue'
 import * as XLSX from 'xlsx'
 import SaveErrorDialog from './SaveErrorDialog.vue'
 import SaveSuccessToast from './SaveSuccessToast.vue'
@@ -182,10 +182,21 @@ const startSelection = (r: number, c: number) => {
   nextTick(() => updateSelectionBox())
 }
 
+
+// requestAnimationFrame 节流优化
+let rafId: number | null = null
+let pendingSelection: { r: number; c: number } | null = null
 const updateSelection = (r: number, c: number) => {
-  if (isSelecting.value) {
-    selectionEnd.value = { r, c }
-    nextTick(() => updateSelectionBox())
+  if (!isSelecting.value) return
+  pendingSelection = { r, c }
+  if (rafId == null) {
+    rafId = requestAnimationFrame(() => {
+      if (pendingSelection) {
+        selectionEnd.value = pendingSelection
+        updateSelectionBox()
+      }
+      rafId = null
+    })
   }
 }
 
@@ -194,63 +205,36 @@ const endSelection = () => {
   nextTick(() => updateSelectionBox())
 }
 
-const isCellSelected = (r: number, c: number) => {
-  if (!selectionStart.value || !selectionEnd.value) return false
-  const rMin = Math.min(selectionStart.value.r, selectionEnd.value.r)
-  const rMax = Math.max(selectionStart.value.r, selectionEnd.value.r)
-  const cMin = Math.min(selectionStart.value.c, selectionEnd.value.c)
-  const cMax = Math.max(selectionStart.value.c, selectionEnd.value.c)
-  return r >= rMin && r <= rMax && c >= cMin && c <= cMax
-}
-
-const getCellSelectionBorder = (r: number, c: number) => {
-  if (!selectionStart.value || !selectionEnd.value) return {}
-  const rMin = Math.min(selectionStart.value.r, selectionEnd.value.r)
-  const rMax = Math.max(selectionStart.value.r, selectionEnd.value.r)
-  const cMin = Math.min(selectionStart.value.c, selectionEnd.value.c)
-  const cMax = Math.max(selectionStart.value.c, selectionEnd.value.c)
-  if (!(r >= rMin && r <= rMax && c >= cMin && c <= cMax)) return {}
-  return {
-    'selected-top': r === rMin,
-    'selected-bottom': r === rMax,
-    'selected-left': c === cMin,
-    'selected-right': c === cMax,
-  }
-}
-
-const onCellFocus = (e: Event, r: number, c: number) => {
-  focusedCell.value = { r, c }
-  const el = e.target as HTMLElement
-  const raw = (editableSheets.value[currentSheetIndex.value]?.data?.[r]?.[c] ?? '')
-  el.innerText = raw == null ? '' : String(raw)
-}
-
-const onCellBlur = (e: Event, r: number, c: number) => {
-  const el = e.target as HTMLElement
-  const val = el.innerText
+const handleCellUpdate = (r: number, c: number, val: any) => {
   updateCell(r, c, val)
-  focusedCell.value = null
-  
-  // 触发全局计算，确保所有公式（包括依赖当前单元格的公式）都能更新，并刷新缓存
-  {
-    const rows = Math.max(currentSheetData.value.length, DEFAULT_ROWS) + extraRows.value
-    const cols = Math.max(getMaxColsInData(currentSheetData.value), DEFAULT_COLS) + extraCols.value
+  // 触发全局计算，确保所有公式都能更新
+  const rows = Math.max(currentSheetData.value.length, DEFAULT_ROWS) + extraRows.value
+  const cols = Math.max(getMaxColsInData(currentSheetData.value), DEFAULT_COLS) + extraCols.value
+  try {
     computeAllFormulas(currentSheetData.value, evaluatedCache.value, rows, cols)
+    // force reactive update: replace object reference so Vue re-renders dependents
+    evaluatedCache.value = Object.assign({}, evaluatedCache.value)
+  } catch (err) {
+    console.warn('computeAllFormulas failed:', err)
   }
-  
-  // 恢复显示值（计算结论或原始值）
-  // 因为在 onCellFocus 中手动修改了 innerText，失焦时需要手动同步回来
-  el.innerText = String(getDisplayValue(r, c))
 }
 
-const onCellKeydown = (e: KeyboardEvent, r: number, c: number) => {
-  if (e.key === 'Enter') {
-    e.preventDefault()
-    const el = e.target as HTMLElement
-    // 直接调用 blur，所有的提交和计算逻辑都在 onCellBlur 中处理
-    el.blur()
+// 提供给 ExcelCell 的上下文
+provide('excel-context', {
+  selectionStart,
+  selectionEnd,
+  isSelecting,
+  focusedCell,
+  startSelection,
+  updateSelection,
+  handleCellUpdate,
+  getDisplayValue: (r: number, c: number) => {
+    const key = `${r},${c}`
+    if (evaluatedCache.value[key] !== undefined) return evaluatedCache.value[key]
+    const raw = (editableSheets.value[currentSheetIndex.value]?.data?.[r]?.[c] ?? '')
+    return raw == null ? '' : raw
   }
-}
+})
 
 const getDisplayValue = (r: number, c: number) => {
   const key = `${r},${c}`
@@ -473,15 +457,7 @@ onUnmounted(() => {
                 :c="cIndex-1"
                 :value="editableSheets[currentSheetIndex]?.data?.[rIndex-1]?.[cIndex-1]"
                 :display-value="getDisplayValue(rIndex-1, cIndex-1)"
-                :is-focused="!!(focusedCell && focusedCell.r === (rIndex-1) && focusedCell.c === (cIndex-1))"
-                :is-selected="isCellSelected(rIndex-1, cIndex-1)"
-                :border-classes="getCellSelectionBorder(rIndex-1, cIndex-1)"
-                @focus="onCellFocus"
-                @blur="onCellBlur"
-                @input="updateCell"
-                @keydown="onCellKeydown"
-                @mousedown="startSelection"
-                @mouseenter="updateSelection"
+                @update="handleCellUpdate"
               />
             </tr>
           </tbody>
