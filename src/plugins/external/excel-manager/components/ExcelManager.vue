@@ -34,6 +34,7 @@ const {
   sheets,
   currentSheetData,
   loadFromFile,
+  cleanupTempFile,
 } = useWorkbook()
 const {
   showSaveErrorDialog,
@@ -170,10 +171,13 @@ const getDisplayValue = (r: number, c: number) => {
 
 onMounted(() => {
   window.addEventListener('mouseup', endSelection)
+  window.addEventListener('beforeunload', cleanupTempFile)
 })
 
 onUnmounted(() => {
   window.removeEventListener('mouseup', endSelection)
+  window.removeEventListener('beforeunload', cleanupTempFile)
+  cleanupTempFile()
 })
 </script>
 

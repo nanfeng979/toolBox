@@ -62,6 +62,18 @@ export const useWorkbook = () => {
     isEditing.value = true
   }
 
+  const cleanupTempFile = async () => {
+    if (tempFilePath.value) {
+      try {
+        // @ts-ignore
+        await window.electron.deleteFile(tempFilePath.value)
+        tempFilePath.value = null
+      } catch (err) {
+        console.warn('Failed to cleanup temp file:', err)
+      }
+    }
+  }
+
   return {
     workbook,
     currentSheetIndex,
@@ -73,5 +85,6 @@ export const useWorkbook = () => {
     sheets,
     currentSheetData,
     loadFromFile,
+    cleanupTempFile,
   }
 }
