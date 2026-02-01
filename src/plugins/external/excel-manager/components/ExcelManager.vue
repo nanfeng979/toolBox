@@ -132,8 +132,10 @@ const { autofillBoxStyle, startAutofill } = useAutofill({
 const handleCellUpdate = (r: number, c: number, val: any) => {
   updateCell(r, c, val)
   // 触发全局计算，确保所有公式都能更新
-  const rows = Math.max(currentSheetData.value.length, DEFAULT_ROWS) + extraRows.value
-  const cols = Math.max(getMaxColsInData(currentSheetData.value), DEFAULT_COLS) + extraCols.value
+  // 防御：确保 currentSheetData.value 是二维数组
+  const safeSheetData = Array.isArray(currentSheetData.value) ? currentSheetData.value : []
+  const rows = Math.max(safeSheetData.length, DEFAULT_ROWS) + extraRows.value
+  const cols = Math.max(getMaxColsInData(safeSheetData), DEFAULT_COLS) + extraCols.value
   try {
     computeAllFormulas(currentSheetData.value, evaluatedCache.value, rows, cols)
     // force reactive update: replace object reference so Vue re-renders dependents
