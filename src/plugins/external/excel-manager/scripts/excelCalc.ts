@@ -92,45 +92,57 @@ export const getColumnLetter = (colIndex: number): string => {
 }
 
 export const getMaxColsInData = (sheetData: any[][] | undefined | null): number => {
-  if (!sheetData || !sheetData.length) return 0
-  return Math.max(...sheetData.map(row => (row ? row.length : 0)))
+  if (!Array.isArray(sheetData) || !sheetData.length) return 0
+  // 只统计 row 是数组的情况，防止异常
+  const colCounts = sheetData.map(row => Array.isArray(row) ? row.length : 0)
+  const max = Math.max(...colCounts)
+  return Number.isFinite(max) && max >= 0 ? max : 0
 }
 
+// 加减法公式计算逻辑移至 excelFormulaAddSub.ts
+import { computeAddSubFormula } from './excelFormulaAddSub'
+
+/**
+ * 计算指定单元格的值（支持公式递归计算）。
+ * 未来可扩展支持多种公式类型。
+ * @param sheetData 二维数组，表示整个表格数据
+ * @param r 行索引
+ * @param c 列索引
+ * @param cache 计算缓存，避免重复计算
+ * @param visited 用于检测循环引用，防止无限递归
+ * @returns 计算结果（数字或字符串），如有循环引用则返回'#CYCLE'
+ */
 export const evaluateCellCompute = (
   sheetData: any[][],
   r: number,
   c: number,
   cache: Record<string, number | string>,
   visited = new Set<string>(),
-) : number | string => {
+): number | string => {
+  // 生成当前单元格的唯一key
   const key = `${r},${c}`
+  // 如果已缓存，直接返回缓存值
   if (cache[key] !== undefined) return cache[key]
+  // 检查是否已访问，防止循环引用
   if (visited.has(key)) return (cache[key] = '#CYCLE')
+  // 标记当前单元格已访问
   visited.add(key)
+  // 获取当前单元格原始内容
   const raw = (sheetData?.[r]?.[c] ?? '') as any
+  // 转为字符串处理
   const s = String(raw ?? '')
+  // 非公式，尝试转为数字，否则原样返回
   if (!isFormula(s)) {
     const n = parseFloat(s as string)
+    // 如果不是数字则返回原内容，否则返回数字
     return (cache[key] = (isNaN(n) ? s : n))
   }
+  // 去掉公式开头的'='
   const expr = s.slice(1)
-  const parts = expr.split('+').map(p => p.trim()).filter(Boolean)
-  let sum = 0
-  for (const part of parts) {
-    const ref = cellRefToIndexes(part)
-    if (ref) {
-      const val = evaluateCellCompute(sheetData, ref.r, ref.c, cache, visited)
-      if (typeof val === 'number') sum += val
-      else {
-        const nv = parseFloat(String(val))
-        sum += isNaN(nv) ? 0 : nv
-      }
-    } else {
-      const nv = parseFloat(part.replace(/[^0-9.\-]/g, ''))
-      sum += isNaN(nv) ? 0 : nv
-    }
-  }
-  return (cache[key] = sum)
+  // 目前仅支持加法和减法公式，后续可扩展
+  const result = computeAddSubFormula(expr, sheetData, cache, visited)
+  // 缓存并返回结果
+  return (cache[key] = result)
 }
 
 /**
@@ -182,6 +194,7 @@ export const computeAllFormulas = (
   rows: number,
   cols: number,
 ) => {
+  console.warn('computeAllFormulas called with rows:', rows, 'cols:', cols)
   // clear cache in-place
   for (const k in cache) delete cache[k]
   for (let r = 0; r < rows; r++) {
