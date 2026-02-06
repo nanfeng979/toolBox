@@ -1,10 +1,11 @@
-import { app, BrowserWindow, shell, ipcMain, dialog, Menu, MenuItem, protocol, net, nativeImage } from 'electron'
+import { app, BrowserWindow, shell, ipcMain, dialog, Menu, protocol, net, nativeImage } from 'electron'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import { PDFDocument } from 'pdf-lib'
 import path from 'path'
 import { fileURLToPath, pathToFileURL } from 'url'
 import fs from 'fs'
 import { spawn, ChildProcessWithoutNullStreams, ChildProcess } from 'child_process'
+import * as pty from '@lydell/node-pty'
 import { randomUUID } from 'crypto'
 import iconv from 'iconv-lite'
 
@@ -15,6 +16,7 @@ let mainWindow: BrowserWindow | null = null
 type CommandSession = {
   id: string
   process?: ChildProcessWithoutNullStreams
+  ptyProcess?: pty.IPty
   adminRunner?: ChildProcess
   adminPid?: number
   logPath?: string
@@ -63,6 +65,14 @@ const cleanupSession = (id: string) => {
     session.watcher?.close()
   } catch (err) {
     console.warn('Failed to close watcher', err)
+  }
+
+  try {
+    if (session.ptyProcess) {
+      session.ptyProcess.kill()
+    }
+  } catch (err) {
+    console.warn('Failed to kill pty process', err)
   }
 
   if (session.logPath && fs.existsSync(session.logPath)) {
@@ -556,60 +566,57 @@ app.whenReady().then(() => {
   })
 
   // 运行终端命令（支持实时输出和管理员模式）
-  ipcMain.handle('run-command', async (event, options: { command: string; asAdmin?: boolean; cwd?: string; env?: Record<string, string> }) => {
-    const { command, asAdmin = false, cwd, env } = options || {}
-    if (!command || !command.trim()) {
-      throw new Error('Command is required')
+  ipcMain.handle('run-command', async (event, options: { command: string; asAdmin?: boolean; cwd?: string; env?: Record<string, string>; cols?: number; rows?: number }) => {
+    const { command, asAdmin = false, cwd, env, cols = 80, rows = 24 } = options || {}
+    if (!command && !asAdmin) { // 如果是 admin 模式，可能不需要立即传入 command，或者 command 就是启动 shell
+      // Allow empty command if we just want a shell
     }
 
     const id = randomUUID()
     const webContentsId = event.sender.id
 
-    // 非管理员，直接使用 spawn 并实时透传输出
+    // 非管理员，使用 node-pty
     if (!asAdmin || process.platform !== 'win32') {
-      const child = spawn(command, {
-        shell: true,
-        windowsHide: true,
-        cwd,
-        env: { ...process.env, ...env },
+      const shell = process.platform === 'win32' ? 'powershell.exe' : 'bash'
+      
+      const ptyProcess = pty.spawn(shell, [], {
+        name: 'xterm-color',
+        cols: cols,
+        rows: rows,
+        cwd: cwd || process.cwd(),
+        env: { ...process.env, ...env }
       })
 
       const session: CommandSession = {
         id,
-        process: child,
+        ptyProcess,
         webContentsId,
-        asAdmin,
+        asAdmin: false,
       }
 
       commandSessions.set(id, session)
 
-      child.stdout.on('data', (data) => {
-        const bufferChunk = Buffer.isBuffer(data) ? data : Buffer.from(data)
-        const text = decodeBuffer(bufferChunk, WINDOWS_OEM_ENCODING)
-        sendToRenderer(webContentsId, 'command-output', { id, data: text })
+      ptyProcess.onData((data) => {
+        sendToRenderer(webContentsId, 'command-output', { id, data })
       })
 
-      child.stderr.on('data', (data) => {
-        const bufferChunk = Buffer.isBuffer(data) ? data : Buffer.from(data)
-        const text = decodeBuffer(bufferChunk, WINDOWS_OEM_ENCODING)
-        sendToRenderer(webContentsId, 'command-output', { id, data: text })
-      })
-
-      child.on('error', (err) => {
-        sendToRenderer(webContentsId, 'command-output', { id, data: `[error] ${err.message}\n` })
-        sendToRenderer(webContentsId, 'command-exit', { id, code: -1, signal: undefined })
+      ptyProcess.onExit(({ exitCode, signal }) => {
+        sendToRenderer(webContentsId, 'command-exit', { id, code: exitCode, signal })
         cleanupSession(id)
       })
 
-      child.on('close', (code, signal) => {
-        sendToRenderer(webContentsId, 'command-exit', { id, code, signal })
-        cleanupSession(id)
-      })
+      // 如果有初始命令，写入它
+      if (command && command.trim()) {
+        ptyProcess.write(`${command}\r`)
+      }
 
-      return { id, mode: 'standard' }
+      return { id, mode: 'pty' }
     }
 
-    // Windows 管理员模式：使用 RunAs + Tee-Object 将输出重定向到可监控的日志文件
+    // Windows 管理员模式：保留原有的逻辑，或者尝试适配？
+    // 目前 node-pty 并不好支持 RunAs，所以管理员模式暂且保留原有逻辑，但尽量统一接口
+    // 或者如果用户明确想要 PTY，管理员模式可能需要另想办法（比如用 gsudo 之类的，但那需要外部依赖）
+    // 为了不破坏现有功能且由于 node-pty 限制，管理员模式先维持原样，但在 session 中标记
     const logPath = path.join(app.getPath('temp'), `cmd-${Date.now()}-${Math.random().toString(16).slice(2)}.log`)
     fs.writeFileSync(logPath, '')
     const escapedLog = escapeForPS(logPath)
@@ -683,6 +690,10 @@ try {
     const session = commandSessions.get(id)
     if (!session) return false
 
+    if (session.ptyProcess) {
+      session.ptyProcess.kill()
+    }
+
     if (session.process && !session.process.killed) {
       if (process.platform === 'win32') {
         spawn('taskkill', ['/PID', String(session.process.pid), '/T', '/F'], { windowsHide: true })
@@ -702,6 +713,40 @@ try {
     sendToRenderer(session.webContentsId, 'command-exit', { id, aborted: true })
     cleanupSession(id)
     return true
+  })
+
+  ipcMain.handle('write-to-command', async (_event, id: string, data: string) => {
+    const session = commandSessions.get(id)
+    if (!session) return false
+
+    if (session.ptyProcess) {
+      session.ptyProcess.write(data)
+      return true
+    }
+
+    if (!session.process || session.process.killed) return false
+
+    try {
+      session.process.stdin.write(data)
+      return true
+    } catch (err) {
+      console.error('Failed to write to command stdin', err)
+      return false
+    }
+  })
+
+  ipcMain.handle('resize-command', async (_event, id: string, cols: number, rows: number) => {
+    const session = commandSessions.get(id)
+    if (session && session.ptyProcess) {
+      try {
+        session.ptyProcess.resize(cols, rows)
+        return true
+      } catch (err) {
+        console.error('Failed to resize pty', err)
+        return false
+      }
+    }
+    return false
   })
 
   // 显示 Webview 上下文菜单

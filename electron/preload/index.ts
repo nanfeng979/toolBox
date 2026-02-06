@@ -23,8 +23,10 @@ if (process.contextIsolated) {
       openPath: (targetPath: string) => ipcRenderer.invoke('open-path', targetPath),
       fileExists: (filePath: string) => ipcRenderer.invoke('file-exists', filePath),
       saveThumbnail: (payload: { sourcePath: string; targetDir: string }) => ipcRenderer.invoke('save-thumbnail', payload),
-      runCommand: (options: { command: string; asAdmin?: boolean; cwd?: string; env?: Record<string, string> }) => ipcRenderer.invoke('run-command', options),
+      runCommand: (options: { command: string; asAdmin?: boolean; cwd?: string; env?: Record<string, string>; cols?: number; rows?: number }) => ipcRenderer.invoke('run-command', options),
       stopCommand: (id: string) => ipcRenderer.invoke('stop-command', id),
+      writeToCommand: (id: string, data: string) => ipcRenderer.invoke('write-to-command', id, data),
+      resizeCommand: (id: string, cols: number, rows: number) => ipcRenderer.invoke('resize-command', id, cols, rows),
       onCommandOutput: (callback: (payload: any) => void) => {
         const listener = (_event: any, payload: any) => callback(payload)
         ipcRenderer.on('command-output', listener)

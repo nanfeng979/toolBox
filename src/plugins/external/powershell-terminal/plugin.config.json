@@ -1,0 +1,13 @@
+{
+  "id": "powershell-terminal",
+  "name": "PowerShell 终端",
+  "version": "1.0.0",
+  "author": "GitHub Copilot",
+  "description": "一个交互式的 PowerShell 终端插件",
+  "main": "main.vue",
+  "icon": "terminal",
+  "category": "external",
+  "settings": {
+    "defaultShell": "powershell.exe"
+  }
+}
