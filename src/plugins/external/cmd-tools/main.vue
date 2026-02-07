@@ -52,6 +52,34 @@ const initTerminal = () => {
     fitAddon.fit()
   }
 
+  // 拦截 Ctrl+C：如果有选中文本则复制到剪贴板并阻止发送中断
+  term.attachCustomKeyEventHandler((e: KeyboardEvent) => {
+    const isMac = navigator.platform.toLowerCase().includes('mac')
+    const ctrlPressed = isMac ? e.metaKey : e.ctrlKey
+    if (ctrlPressed && (e.key === 'c' || e.key === 'C')) {
+      const selection = term?.getSelection() || ''
+      if (selection && selection.length > 0) {
+        e.preventDefault()
+        // 使用 Clipboard API，若不可用则使用 textarea 回退
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(selection).catch(() => {})
+        } else {
+          const ta = document.createElement('textarea')
+          ta.value = selection
+          // 隐藏 textarea，避免打断布局
+          ta.style.position = 'fixed'
+          ta.style.left = '-9999px'
+          document.body.appendChild(ta)
+          ta.select()
+          try { document.execCommand('copy') } catch {}
+          document.body.removeChild(ta)
+        }
+        return false
+      }
+    }
+    return true
+  })
+
   // 处理输入
   term.onData((data) => {
     if (runningId.value && electron?.writeToCommand) {
