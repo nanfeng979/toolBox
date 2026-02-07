@@ -24,6 +24,12 @@ const presets = [
   { label: '查看网络配置', command: 'ipconfig /all' },
   { label: '路由表', command: 'route print' },
   { label: '查看端口', command: (navigator.userAgent.includes('Windows') || (typeof process !== 'undefined' && process.platform === 'win32')) ? 'netstat -ano' : 'ss -tunlp 2>/dev/null || lsof -i -P -n' },
+  { 
+    label: '查看当前 IP',
+    command: (navigator.userAgent.includes('Windows') || (typeof process !== 'undefined' && process.platform === 'win32'))
+      ? "Get-NetIPConfiguration | Where-Object { $_.IPv4Address -ne $null -and $_.IPv4DefaultGateway -ne $null } | Select-Object InterfaceAlias,@{Name=\"IPv4\";Expression={$_.IPv4Address.IPAddress}},@{Name=\"Gateway\";Expression={$_.IPv4DefaultGateway.NextHop}}"
+      : 'ip -4 addr || ifconfig'
+  },
 ]
 
 const isRunning = computed(() => !!runningId.value)
@@ -138,7 +144,6 @@ const runCommand = async (presetCommand?: string) => {
   if (isRunning.value) {
     // 直接写入命令到当前终端
     if (presetCommand && runningId.value && electron?.writeToCommand) {
-      term.writeln(`\x1b[36m> ${presetCommand}\x1b[0m`)
       electron.writeToCommand(runningId.value, presetCommand + '\r')
     }
     return
