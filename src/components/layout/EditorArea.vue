@@ -26,11 +26,13 @@ function isPluginEnabled(id: string) {
   return !!activity
 }
 
-function togglePluginEnabled(id: string) {
+async function togglePluginEnabled(id: string) {
   const plugin = pluginStore.getPlugin(id)
   if (!plugin) return
 
-  if (isPluginEnabled(id)) {
+  const willEnable = !isPluginEnabled(id)
+
+  if (!willEnable) {
     ui.removeActivityBarItem(id)
   } else {
     ui.addActivityBarItem({
@@ -38,6 +40,36 @@ function togglePluginEnabled(id: string) {
       icon: plugin.config.icon || 'package',
       title: plugin.config.name
     })
+  }
+
+  // 尝试持久化到对应插件目录下的 plugin.config.json
+  try {
+    plugin.config.enabled = willEnable
+
+    // 列出插件目录下的文件以获取绝对路径（主进程会将相对路径解析为应用目录下的绝对路径）
+    const relDir = `src/plugins/${plugin.config.category || 'external'}/${plugin.id}`
+    // @ts-ignore
+    const listRes = await window.electron.listFiles(relDir, ['.json'])
+    let targetPath: string | null = null
+    if (listRes && listRes.success && Array.isArray(listRes.files)) {
+      const found = listRes.files.find((f: any) => f.name === 'plugin.config.json')
+      if (found) targetPath = found.path
+    }
+
+    if (!targetPath) {
+      console.warn('plugin.config.json not found for', plugin.id, 'skip persisting')
+      return
+    }
+
+    const content = JSON.stringify(plugin.config, null, 2)
+    const arrayBuffer = new TextEncoder().encode(content).buffer
+    // @ts-ignore
+    const writeRes = await window.electron.writeFileToPath(arrayBuffer, targetPath)
+    if (!writeRes || !writeRes.success) {
+      console.error('Failed to write plugin.config.json:', writeRes?.error)
+    }
+  } catch (err) {
+    console.error('Error persisting plugin config:', err)
   }
 }
 

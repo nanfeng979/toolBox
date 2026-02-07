@@ -7,5 +7,5 @@
   "icon": "music",
   "category": "external",
   "main": "main.vue",
-  "enabled": true
+  "enabled": false
 }
