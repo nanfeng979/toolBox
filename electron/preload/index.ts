@@ -20,6 +20,8 @@ if (process.contextIsolated) {
       deleteFile: (relativeFilePath: string) => ipcRenderer.invoke('delete-file', relativeFilePath),
       selectAudioFiles: () => ipcRenderer.invoke('select-audio-files'),
       scanAudioFolder: () => ipcRenderer.invoke('scan-audio-folder'),
+      selectVideoFiles: () => ipcRenderer.invoke('select-video-files'),
+      scanVideoFolder: () => ipcRenderer.invoke('scan-video-folder'),
       openPath: (targetPath: string) => ipcRenderer.invoke('open-path', targetPath),
       fileExists: (filePath: string) => ipcRenderer.invoke('file-exists', filePath),
       saveThumbnail: (payload: { sourcePath: string; targetDir: string }) => ipcRenderer.invoke('save-thumbnail', payload),

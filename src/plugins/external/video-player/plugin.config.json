@@ -1,0 +1,11 @@
+{
+  "id": "video-player",
+  "name": "Video Player",
+  "version": "1.0.0",
+  "description": "A feature-rich video player supporting MKV, MP4 and more formats with playback speed control.",
+  "author": "GitHub Copilot",
+  "icon": "play-circle",
+  "category": "external",
+  "main": "main.vue",
+  "enabled": true
+}

@@ -13,6 +13,8 @@
   },
   "dependencies": {
     "@element-plus/icons-vue": "^2.3.2",
+    "@ffmpeg/ffmpeg": "^0.12.15",
+    "@ffmpeg/util": "^0.12.2",
     "@lydell/node-pty": "^1.2.0-beta.3",
     "@vscode/codicons": "^0.0.44",
     "@xterm/addon-fit": "^0.11.0",
@@ -22,6 +24,7 @@
     "pdf-lib": "^1.17.1",
     "pdfjs-dist": "^5.4.530",
     "pinia": "^3.0.4",
+    "video.js": "^8.23.6",
     "vue": "^3.5.24",
     "xlsx": "^0.18.5"
   },

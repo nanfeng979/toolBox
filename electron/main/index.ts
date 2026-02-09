@@ -508,6 +508,40 @@ app.whenReady().then(() => {
       }))
   })
 
+  // 选择视频文件
+  ipcMain.handle('select-video-files', async () => {
+    const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow!, {
+      properties: ['openFile', 'multiSelections'],
+      filters: [{ name: 'Video Files', extensions: ['mp4', 'mkv', 'avi', 'mov', 'wmv', 'flv', 'webm', 'ts', 'mpg', 'mpeg', 'm4v', '3gp'] }],
+      title: '选择视频文件'
+    })
+    if (canceled) return []
+    return filePaths.map(fp => ({
+      path: fp,
+      name: path.basename(fp)
+    }))
+  })
+
+  // 选择视频文件夹并扫描
+  ipcMain.handle('scan-video-folder', async () => {
+    const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow!, {
+      properties: ['openDirectory'],
+      title: '选择视频文件夹'
+    })
+    if (canceled || filePaths.length === 0) return []
+    
+    const folderPath = filePaths[0]
+    const files = fs.readdirSync(folderPath)
+    const videoExtensions = ['.mp4', '.mkv', '.avi', '.mov', '.wmv', '.flv', '.webm', '.ts', '.mpg', '.mpeg', '.m4v', '.3gp']
+    
+    return files
+      .filter(f => videoExtensions.includes(path.extname(f).toLowerCase()))
+      .map(f => ({
+        path: path.join(folderPath, f),
+        name: f
+      }))
+  })
+
   // 在系统中打开指定路径（使用默认关联程序）
   ipcMain.handle('open-path', async (_, targetPath: string) => {
     try {
